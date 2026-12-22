@@ -1,0 +1,16 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>井下隐患调度台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f4f6;color:#183441;font:15px/1.7 system-ui}header{background:#102e3c;color:white;padding:22px 6%;display:flex;justify-content:space-between;align-items:center}b{color:#008074}header b{color:#65e3c6;letter-spacing:2px}main{max-width:1200px;margin:auto;padding:24px}section,article{background:white;border:1px solid #d9e3e7;border-radius:12px;padding:20px;margin-bottom:14px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px}input:not([type=checkbox]),select,summary,button{display:block;width:100%;padding:11px;background:#f6f9fa;border:1px solid #d5dfe4;border-radius:7px;margin-top:6px;font:inherit;color:inherit}button,summary{cursor:pointer}button{width:auto;display:inline-block;padding:9px 18px}button:disabled{opacity:.55}#run{background:#007568;color:white;border:0}a{color:#007568}details label{display:block;padding:4px}small,p{color:#5b7280}article{display:flex;gap:20px;flex-wrap:wrap}article div{flex:1;min-width:220px;overflow-wrap:anywhere}img{width:148px;height:108px;background:#132b36;object-fit:contain;border-radius:6px}pre{white-space:pre-wrap;background:#102e3c;color:#c7efe7;padding:16px;max-height:410px;overflow:auto}progress{width:100%;accent-color:#008074}strong{color:#ac4917}h1{margin:6px 0}h2{font-size:19px}
+</style>
+<header><b>◆ 深井 / 调度中心</b><span id="state"></span></header>
+<main><h1>井下违规隐患智能派单</h1><p>01　视觉风险分析　 →　 02　值班人员匹配　 →　 03　工单归档</p>
+<section><div class="grid">
+<label>监控图像文件夹<input id="folder" type="file" webkitdirectory multiple></label>
+<label>值班表 CSV　<a id="sample" download="值班表.csv">下载模板</a><input id="sheet" type="file" accept=".csv"></label>
+<label>值班日期<input type="date" id="day"></label>
+<details><summary id="count">监控风险</summary><div id="options"></div></details>
+</div><p>风险项为示例配置。在线分析将图片、员工编号及岗位部门信息发送至模型服务，请使用获授权的数据。</p>
+<button id="run">开始在线分析</button> <button id="demo">试跑模拟样例</button> <button id="save" disabled>导出 JSON</button> <button id="table" disabled>导出 CSV</button>　<a href="/orders" target="_blank">历史工单</a></section>
+<h2 id="status">等待导入</h2><progress value="0" max="1"></progress><div id="results"></div>
+</main><script src="main.js"></script></html>
