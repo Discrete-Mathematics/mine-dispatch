@@ -1,0 +1,28 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>DsLMF+ 原始标注核验</title>
+<style>body{background:#102e3c;color:white;font:18px/1.65 system-ui;margin:3% auto;width:min(1050px,94%)}a,b{color:#74edca}main{display:grid;grid-template-columns:3fr 1fr;gap:28px}canvas{width:100%}button{background:#214857;color:white;border:0;padding:10px 15px;margin:4px;cursor:pointer;font:inherit}button.active{background:#66dfbf;color:#102e3c}p{color:#d5e4ea}small{display:block;margin-top:18px}</style>
+<a href="/">← 返回调度台</a><h1>DsLMF+ 人员标注核验</h1><main><div><canvas></canvas><section></section></div><aside><b>COCO / train2017</b><h3></h3><p>绿色框来自原始人员标注。画面中的强光和遮挡可能妨碍判断安全帽佩戴情况。</p><p>标注框不代表违规，也不是模型预测。</p></aside></main>
+<small>Yang 等 · <a href="https://doi.org/10.6084/m9.figshare.22654945.v1">Figshare 数据源</a> · CC0　|　<a href="samples/labels.json">9 张原图对应的 14 个人员框</a></small>
+<script>
+const q=s=>document.querySelector(s),c=q('canvas'),ctx=c.getContext('2d')
+fetch('samples/labels.json').then(r=>r.json()).then(a=>{
+for(const i of a.images){
+ const b=document.createElement('button')
+ b.textContent=i.id
+ b.onclick=()=>{
+   document.querySelectorAll('button').forEach(x=>x.classList.toggle('active',x===b))
+   const img=new Image()
+   img.onload=()=>{
+     if(!b.classList.contains('active'))return
+     c.width=i.width;c.height=i.height;ctx.drawImage(img,0,0)
+     ctx.strokeStyle='#00ffae';ctx.lineWidth=3
+     const rows=a.annotations.filter(x=>x.image_id===i.id)
+     rows.forEach(x=>ctx.strokeRect(...x.bbox))
+     q('h3').textContent=i.file_name+'  /  '+rows.length+' 人员框'
+   }
+   img.src='samples/'+i.file_name
+ }
+ q('section').append(b)
+ if(i.id===7)b.click()
+}
+})
+</script></html>

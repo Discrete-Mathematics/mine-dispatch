@@ -1,0 +1,146 @@
+[
+  {
+    "code": "R01",
+    "scenario": "专责",
+    "expected": "01",
+    "actual": "01"
+  },
+  {
+    "code": "R01",
+    "scenario": "应急",
+    "expected": "02",
+    "actual": "02"
+  },
+  {
+    "code": "R01",
+    "scenario": "转人工",
+    "expected": null,
+    "actual": null
+  },
+  {
+    "code": "R02",
+    "scenario": "专责",
+    "expected": "01",
+    "actual": "01"
+  },
+  {
+    "code": "R02",
+    "scenario": "应急",
+    "expected": "02",
+    "actual": "02"
+  },
+  {
+    "code": "R02",
+    "scenario": "转人工",
+    "expected": null,
+    "actual": null
+  },
+  {
+    "code": "R03",
+    "scenario": "专责",
+    "expected": "01",
+    "actual": "01"
+  },
+  {
+    "code": "R03",
+    "scenario": "应急",
+    "expected": "02",
+    "actual": "02"
+  },
+  {
+    "code": "R03",
+    "scenario": "转人工",
+    "expected": null,
+    "actual": null
+  },
+  {
+    "code": "R04",
+    "scenario": "专责",
+    "expected": "01",
+    "actual": "01"
+  },
+  {
+    "code": "R04",
+    "scenario": "应急",
+    "expected": "02",
+    "actual": "02"
+  },
+  {
+    "code": "R04",
+    "scenario": "转人工",
+    "expected": null,
+    "actual": null
+  },
+  {
+    "code": "R05",
+    "scenario": "专责",
+    "expected": "01",
+    "actual": "01"
+  },
+  {
+    "code": "R05",
+    "scenario": "应急",
+    "expected": "02",
+    "actual": "02"
+  },
+  {
+    "code": "R05",
+    "scenario": "转人工",
+    "expected": null,
+    "actual": null
+  },
+  {
+    "code": "R06",
+    "scenario": "专责",
+    "expected": "01",
+    "actual": "01"
+  },
+  {
+    "code": "R06",
+    "scenario": "应急",
+    "expected": "02",
+    "actual": "02"
+  },
+  {
+    "code": "R06",
+    "scenario": "转人工",
+    "expected": null,
+    "actual": null
+  },
+  {
+    "code": "R07",
+    "scenario": "专责",
+    "expected": "01",
+    "actual": "01"
+  },
+  {
+    "code": "R07",
+    "scenario": "应急",
+    "expected": "02",
+    "actual": "02"
+  },
+  {
+    "code": "R07",
+    "scenario": "转人工",
+    "expected": null,
+    "actual": null
+  },
+  {
+    "code": "R08",
+    "scenario": "专责",
+    "expected": "01",
+    "actual": "01"
+  },
+  {
+    "code": "R08",
+    "scenario": "应急",
+    "expected": "02",
+    "actual": "02"
+  },
+  {
+    "code": "R08",
+    "scenario": "转人工",
+    "expected": null,
+    "actual": null
+  }
+]
