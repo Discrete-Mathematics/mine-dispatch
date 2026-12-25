@@ -1,51 +1,128 @@
 # 井下违规隐患智能派单系统
 
-## 答辩与报告
+2026 年人工智能专业综合设计 · 进阶题三。前后端分离（Flask 后端 + 纯离线原生 HTML / CSS / JS 前端），采用无重型框架的固定 Prompt 双 Agent 架构：本地图像前处理 → Agent 1（两阶段场景路由与视觉审查，输出可选定位框 `bboxes`）→ Agent 2（4 级值班派单与缺岗/满载升级）→ 存疑二元人工仲裁闭环。仅供本地课程实验，真实井下隐患须由现场专业人员复核。
 
+## 资料与记录
+
+- [精简技术与评测记录（TRAINING_LOG.md）](TRAINING_LOG.md)
+- [28 个离线派单用例（docs/cases.json）](docs/cases.json) — 运行 `python check_cases.py` 复现（仅检验规则，不计作在线模型成绩）
 - [答辩 PPT（含备注）](docs/defense.pptx) · [PDF 预览](docs/defense.pdf) · [逐页讲稿](docs/talk.md)
-- [46 秒字幕演示视频（下载播放）](docs/demo.mp4)
-- [个人技术报告 Word](docs/report.docx) · [报告 PDF](docs/report.pdf)
-- [24 个离线派单用例](docs/cases.json)，在项目根目录运行 `python check_cases.py` 复现。仅检验规则，不计作在线模型成绩。
+- [46 秒字幕演示视频](docs/demo.mp4) · [个人技术报告 Word](docs/report.docx) · [报告 PDF](docs/report.pdf)
 
-## DsLMF+ 原始数据核验
+---
 
-启动后选择“查看 DsLMF+ 原始标注”。仓库收录 [Yang 等的 Figshare 数据](https://doi.org/10.6084/m9.figshare.22654945.v1)（CC0）中煤矿人员 COCO 训练子集 train2017 的第 1 至 9 张原图及 [14 个人员框](web/samples/labels.json)。从原始 instances_train2017.json 按 image_id 筛选，保留原始编号。图片位于 web/samples，可直接选作在线输入。
+## 快速启动
 
-[原始论文](https://doi.org/10.1038/s41597-023-02322-9) 的六类任务及表 4 的八种行为不提供课程编号映射。人员框不能充当违规标签。当前未找到公开的课程正式风险对照表。默认服务联调返回 HTTP 503，在线解析成功率和派单准确率待独立评测。
+### Windows 一键启动（推荐）
+直接双击项目根目录 **`start.bat`**：脚本会自动创建或校验项目内 `.venv`，安装 `requirements.txt`，启动 Flask 服务并自动打开 `http://127.0.0.1:5080`。
 
-专业综合设计 · 进阶题三。Flask 提供 JSON 接口和静态文件，web 目录为独立 HTML / JS 前端。仅供本地课程实验，真实隐患须由专业人员复核。
-
-## 运行
-
-使用 Python 3.12，Windows 双击 start.bat，或在项目目录执行
-
-```shell
-python -m pip install -r requirements.txt
-python app.py
-```
-
-访问 http://127.0.0.1:5080 。点“试跑模拟样例”无需密钥。默认全选时，模拟 R01 分给林立，R06 的消防员休息，转周安应急值班，第三张无命中。模拟仅按内置文件名触发，不写入数据库。
-
-## 在线分析
-
-后端默认读取 NVIDIA_NIM_API_KEY，使用 NVIDIA 托管的多模态模型。也可以在 PowerShell 当前进程中配置兼容 Chat Completions、支持 image_url 数据 URI 的服务，再运行 python app.py。
-
+### 命令行手动启动
 ```powershell
-$env:MINE_URL = 'https://你的服务域名/v1/chat/completions'
-$env:MINE_MODEL = '服务商的多模态模型编号'
-$env:MINE_API_KEY = Read-Host 'API key' -MaskInput
-python app.py
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe app.py
 ```
 
-以上密钥输入命令需要 PowerShell 7。更换服务时同时设置三个变量。仅使用获授权的数据，图片和候选员工编号、岗位、部门将传给模型。前端不接触密钥。
+访问 `http://127.0.0.1:5080` 后，点击 **「试跑模拟样例」** 即可**免 API 密钥**体验 7 张真实矿井样例图（覆盖正常沉底、专责派单、一线缺岗应急兜底、专责满载转应急、全员满载升级与休班召回推荐、高风险摔倒、以及 1 张存疑样例的二元人工仲裁）。模拟模式不会写入数据库。
 
-1. 按课程风险清单修改 risks.json 的名称、等级及职责关键词（用 | 分隔），重启服务。仓库内为示例映射，仅附 DsLMF+ 样本。
-2. 下载模板，按所选日期填写 CSV，支持 UTF-8 或 GB18030，日期 YYYY-MM-DD，值班填是或否。应急岗位职责或部门需包含“应急”。同日员工编号唯一。
-3. 选图片文件夹、CSV 和风险项，开始在线分析。单次图片与表格合计小于 20 MiB，图片最多 2500 万像素。每张图片独立请求，重复运行会生成新工单。
-4. 展开 JSON 检查模型输出和最终分配。导出本批次结果。历史工单读取本机 orders.sqlite，仅保存已分配的在线工单，不向外部人员发送通知。
+---
 
-## 处理逻辑与验证
+## API 密钥配置与默认模型（重点注意事项）
 
-POST /scan 接收 image、csv、day、重复的 code 和 mode，要求 X-Mine 请求头为 1。Agent 1 输出 risks、uncertain，非法结构重试一次，失败标记复核。同图同编码合并。命中才调用 Agent 2，优先限制在职责关键词匹配的当班人员中，否则让模型从全体当班人员语义匹配。无有效人选时按专责、应急次序兜底，均无人则留待人工。语义匹配需复核。GET /config 返回清单，GET /orders 返回本地工单。
+### 1. API 密钥放在哪里？
+- 复制项目根目录的 [`.env.example`](.env.example) 为 **`.env`**，填入你的真实 Key。
+- **安全说明**：`.env` 已加入 `.gitignore`，**切勿提交到 GitHub**；前端页面与浏览器端完全不接触任何密钥。
+- 后端 `app.py` 启动时会自动加载 `.env`，且不会覆盖终端中已经设置的同名系统环境变量。
 
-运行 python -m unittest -v 检查离线逻辑。在线接口出现 HTTPError 503 时请稍后重试或换用可用服务。建议按独立标注逐条核对导出结果，分别统计两个 Agent 有效结构化响应数占调用数的比例（计入重试），以及正确派单数占应派风险数的比例，漏派计错，单列应急场景。题设目标分别为 85% 和 80%，模拟测试不能证明达标。
+### 2. 推荐默认配置（`.env.example` 已预填）
+
+| 环境变量 | 默认推荐值 | 作用说明 |
+| --- | --- | --- |
+| `MINE_URL` | `https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions` | OpenAI Chat Completions 兼容接口地址 |
+| `MINE_API_KEY` | `sk-请替换为你的阿里云百炼Key` | API 密钥（同一服务商只需填一个 Key） |
+| `MINE_ROUTER_MODEL` | `qwen3.8-max` | Agent 1 · Step 1A 场景路由模型 |
+| `MINE_VISION_MODEL` | `qwen3.8-max` | Agent 1 · Step 1B 专科视觉审查与 `bboxes` 定位模型 |
+| `MINE_DISPATCH_MODEL` | `qwen-plus` | Agent 2 值班派单与升级通知模型 |
+| `MINE_DISABLE_THINKING` | `1` | 透传 `enable_thinking=False`，避免推理型多模态模型长思考超时（实测 `qwen3.8-max` 单次路由提速约 **6×**） |
+| `MINE_MAX_EDGE` | `1008` | 本地按 Qwen-VL `28×28` Patch 对齐缩放长边（60 图实测视觉 Token **−73.6%**） |
+| `MINE_TIMEOUT` | `90` | 单次模型请求超时时间（秒） |
+| `MINE_JSON_MODE` | （可选 `1`） | 若服务商支持强制 JSON 输出模式，可设为 `1` |
+
+### 3. 分角色跨平台配置（可选）
+- 若路由、视觉审查与派单希望分别使用不同服务商或不同 Key，可独立覆盖：
+  - `MINE_ROUTER_URL` / `MINE_ROUTER_MODEL` / `MINE_ROUTER_API_KEY`
+  - `MINE_VISION_URL` / `MINE_VISION_MODEL` / `MINE_VISION_API_KEY`
+  - `MINE_DISPATCH_URL` / `MINE_DISPATCH_MODEL` / `MINE_DISPATCH_API_KEY`
+- 未设置 `MINE_*` 变量时，后端向后兼容旧版 `NVIDIA_NIM_API_KEY`。
+
+### 4. 修改后的生效方式
+- 修改 **`.env`、`risks.json`、`app.py` 或 `preprocess.py`** 后，必须关闭旧终端并**重新启动 `start.bat`**（或重跑 `python app.py`）。
+- 修改前端 `web/` 文件后，在浏览器按 **`Ctrl + F5`** 强制刷新。
+
+---
+
+## 使用说明与注意事项
+
+### 1. 官方风险定义（`risks.json`）
+- 已按官方 `风险列表.xls` 完整配置 `R01–R08`（大块煤 `R01–R02`、护帮板 `R03–R05`、矿工行为 `R06–R08`），包含正例特征、排除情况与所需职责。
+
+### 2. 监控图像输入与前处理
+- 支持 **「选择图片文件」**（单选/多选）与 **「选择文件夹」** 互斥切换；文件夹内若混入非图片文件（如 `.csv`、`.xls`），前端会自动提示并忽略，正常扫描其中全部图片（`jpg / jpeg / png / webp / bmp`）。
+- 单次请求上传总大小 `< 20 MiB`，单张图像最多 `2500` 万像素。
+- `preprocess.py` 会自动对低照度/矿灯逆光帧执行 LAB `L` 通道 CLAHE 均衡并做 `28×28` Patch 对齐；纯黑/纯白无纹理坏帧（`std_luma < 4.0`）会在本地短路拦截，不消耗 API。
+
+### 3. 值班表 CSV 规范
+- 支持 `UTF-8`（含 BOM）与 `GB18030` 编码；日期兼容 `YYYY-MM-DD` 与 `YYYY/MM/DD`。
+- 必需列名：`生效日期,员工编号,姓名,工作职责,所属部门,上级部门,是否今日值班`；值班标记支持 `是/否`、`1/0`、`true/false`、`值班/休息`；同日员工编号必须唯一。
+- 上传后前端自动调用 `/roster/preview` 识别日期并汇总在班/休班及缺岗角色。
+- 职责匹配同时检索 **`工作职责 + 所属部门`**（例如 `班组长` 可匹配 `一班班组长`）；应急值班岗位的职责或部门须包含 **`应急`** 二字。
+
+### 4. 4 级值班派单与满载升级
+1. **专责派单**：对应职责有空闲在班人员时直接指派；
+2. **缺岗 / 专责满载 · 应急兜底**：专责缺岗或同批在班专责已全部派出时，自动转派空闲应急值班人员，并通知缺岗/满载人员所属上级部门；
+3. **全员已派出 · 升级调度**：相关专责及全部在班应急人员均已派出时，汇总通知相关上级部门与 `调度指挥中心`，并在休班人员中推荐 **`standby_recall` 备勤召回名单**；
+4. **转人工处理**：无任何可用专责或应急人员时留待人工处理。
+
+### 5. 存疑二元人工仲裁规则
+- **AI 判定明确**的结果（正常、高/中风险、应急兜底、满载升级）直接由 Agent 2 自动派单，**不显示仲裁按钮**；
+- 仅对 **`uncertain=true`、`confidence="low"` 或分析失败**的样例触发 **`存疑待仲裁`**（且存疑帧在 `/scan` 暂缓提前派单，保留 `bboxes` 供对照）；
+- 在主从工作台右侧直接对照 **`AI 标注图` ｜ `原始事件图`**（支持「提亮暗部」与全屏放大，左侧列表支持 `↑ / ↓` 秒切），人工只需二选一：
+  - **`判定有问题 · Agent 2 自动派单`**（选择 `R01–R08`，附官方正例/排除/职责对照，提交后自动派单）；
+  - **`判定没问题（无隐患）`**（直接归档为无隐患，不派单）。
+
+### 6. 缓存、历史工单与数据合规
+- 视觉识别结果按精确 **`SHA-256 + 风险项 + 模型 + Prompt/前处理版本 + 分辨率 + 增强开关`** 缓存在本地 SQLite（`vision_cache`）；若需强制重新调用模型，请勾选界面上的 **「忽略本地缓存，重新调用识别」**。
+- 在线工单、值班快照与仲裁审计均保存在本机 `orders.sqlite`（已 `.gitignore`），**不会向外部人员发送真实通知**。
+- 在线分析会将监控图像与候选员工编号、岗位、部门等信息发送至所配 API 服务商，请仅使用课程授权数据；若遇 `HTTPError 404/503`，请检查 `.env` 中所选模型名是否在账号下可用或稍后重试。
+
+---
+
+## 接口、测试与基准评测
+
+### 核心后端接口（POST 接口均校验请求头 `X-Mine: 1`）
+- `GET /config` — 返回当前模型配置状态、版本号与官方 `R01–R08` 风险定义
+- `GET /orders` — 读取本地 `orders.sqlite` 历史工单与仲裁状态
+- `POST /roster/preview` — 解析值班表 CSV，返回日期、缺岗摘要与全员快照
+- `POST /scan` — 执行前处理、两阶段 Agent 1 识别与 Agent 2 4 级派单（支持 `busy_id` / `use_cache` / `enhance` / `mode=demo|live`）
+- `POST /arbitrate` — 提交存疑人工仲裁（判定有问题时自动调用 Agent 2 派单，写入 `arbitrations` 审计表；模拟模式不落库）
+
+### 离线回归验证
+```powershell
+.\.venv\Scripts\python.exe -m unittest -v test_app.py   # 16/16 单元测试
+.\.venv\Scripts\python.exe check_cases.py                # 28 个离线派单用例
+node --check web\main.js                                 # 前端脚本语法校验
+```
+
+### 在线基准评测（可选）
+```powershell
+# 可通过参数或环境变量 MINE_DATASET_DIR / MINE_ROSTER_CSV 指定本地数据集与值班表路径
+.\.venv\Scripts\python.exe eval_benchmark.py --check-api
+.\.venv\Scripts\python.exe eval_benchmark.py --smoke
+.\.venv\Scripts\python.exe eval_benchmark.py --dataset <数据集目录> --roster <值班表.csv>
+```
+
+---
+
+## DsLMF+ 样例数据来源
+
+仓库保留了 [Yang 等的 Figshare 数据](https://doi.org/10.6084/m9.figshare.22654945.v1)（CC0）中煤矿人员 COCO 子集第 1–9 张原图（`web/samples/`）及 [14 个人员框](web/samples/labels.json)，原始核验静态页保留在 `web/data.html`（已从主界面右上角移除，直接访问 `/data.html` 仍可打开）。注：原始人员框仅作示例与可视化验证，不代表正式违规标签。
