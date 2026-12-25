@@ -1,16 +1,156 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>井下隐患调度台</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f1f4f6;color:#183441;font:15px/1.7 system-ui}header{background:#102e3c;color:white;padding:22px 6%;display:flex;justify-content:space-between;align-items:center}b{color:#008074}header b{color:#65e3c6;letter-spacing:2px}main{max-width:1200px;margin:auto;padding:24px}section,article{background:white;border:1px solid #d9e3e7;border-radius:12px;padding:20px;margin-bottom:14px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px}input:not([type=checkbox]),select,summary,button{display:block;width:100%;padding:11px;background:#f6f9fa;border:1px solid #d5dfe4;border-radius:7px;margin-top:6px;font:inherit;color:inherit}button,summary{cursor:pointer}button{width:auto;display:inline-block;padding:9px 18px}button:disabled{opacity:.55}#run{background:#007568;color:white;border:0}a{color:#007568}details label{display:block;padding:4px}small,p{color:#5b7280}article{display:flex;gap:20px;flex-wrap:wrap}article div{flex:1;min-width:220px;overflow-wrap:anywhere}img{width:148px;height:108px;background:#132b36;object-fit:contain;border-radius:6px}pre{white-space:pre-wrap;background:#102e3c;color:#c7efe7;padding:16px;max-height:410px;overflow:auto}progress{width:100%;accent-color:#008074}strong{color:#ac4917}h1{margin:6px 0}h2{font-size:19px}
-</style>
-<header><b>◆ 深井 / 调度中心</b><span id="state"></span></header>
-<main><h1>井下违规隐患智能派单</h1><p>01　视觉风险分析　 →　 02　值班人员匹配　 →　 03　工单归档　　 <a href="/data.html">查看 DsLMF+ 原始标注 →</a></p>
-<section><div class="grid">
-<label>监控图像文件夹<input id="folder" type="file" webkitdirectory multiple></label>
-<label>值班表 CSV　<a id="sample" download="值班表.csv">下载模板</a><input id="sheet" type="file" accept=".csv"></label>
-<label>值班日期<input type="date" id="day"></label>
-<details><summary id="count">监控风险</summary><div id="options"></div></details>
-</div><p>风险项为示例配置。在线分析将图片、员工编号及岗位部门信息发送至模型服务，请使用获授权的数据。</p>
-<button id="run">开始在线分析</button> <button id="demo">试跑模拟样例</button> <button id="save" disabled>导出 JSON</button> <button id="table" disabled>导出 CSV</button>　<a href="/orders" target="_blank">历史工单</a></section>
-<h2 id="status">等待导入</h2><progress value="0" max="1"></progress><div id="results"></div>
-</main><script src="main.js"></script></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>井下违规隐患智能派单系统</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <h1>井下违规隐患智能派单系统</h1>
+        <span class="state-text" id="state_text"><span class="dot"></span>正在连接服务…</span>
+      </div>
+      <nav class="top-links">
+        <button type="button" class="text-link" id="open_history">历史工单</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="panel" id="config_panel">
+      <div class="config-collapsed-bar" id="config_collapsed_bar" style="display:none">
+        <div class="config-summary" id="config_summary"></div>
+        <div class="config-collapsed-actions">
+          <button type="button" class="btn btn-sm btn-stop" id="stop_collapsed" style="display:none">停止扫描</button>
+          <button type="button" class="btn btn-sm" id="expand_config">展开配置</button>
+        </div>
+      </div>
+
+      <div id="config_body">
+        <div class="section-block">
+          <div class="form-grid">
+            <div class="field">
+              <div class="field-head"><span>监控图像</span></div>
+              <div class="picker-row">
+                <button type="button" class="btn btn-picker" id="pick_files">选择图片文件</button>
+                <button type="button" class="btn btn-picker" id="pick_folder">选择文件夹</button>
+              </div>
+              <input id="files_input" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.bmp" hidden>
+              <input id="folder" type="file" webkitdirectory multiple hidden>
+              <div class="field-hint" id="folder_info">支持单选、多选图片或批量选目录</div>
+            </div>
+
+            <div class="field">
+              <div class="field-head">
+                <span>值班表 CSV</span>
+                <a id="sample" download="值班表.csv">下载模板</a>
+              </div>
+              <input id="sheet" type="file" accept=".csv">
+              <div class="field-hint" id="roster_info">上传后自动识别日期与缺岗部门</div>
+            </div>
+
+            <div class="field">
+              <div class="field-head"><span>值班日期</span></div>
+              <select id="day_select" style="display:none;margin-bottom:4px"></select>
+              <input type="date" id="day">
+              <div class="field-hint">默认读取值班表中的生效日期</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="risk-header">
+            <span class="risk-title" id="risk_title">监控风险项（已选 8 / 8）</span>
+            <div class="preset-group">
+              <button type="button" class="btn-chip" data-preset="all">全选</button>
+              <button type="button" class="btn-chip" data-preset="none">清空</button>
+              <button type="button" class="btn-chip" data-preset="large_coal">大块煤</button>
+              <button type="button" class="btn-chip" data-preset="guard_plate">护帮板</button>
+              <button type="button" class="btn-chip" data-preset="miner_behavior">矿工行为</button>
+            </div>
+          </div>
+          <div class="risk-grid" id="options"></div>
+        </div>
+
+        <div class="section-block">
+          <div class="action-row">
+            <button type="button" class="btn btn-primary" id="run">开始在线分析</button>
+            <button type="button" class="btn" id="demo">试跑模拟样例</button>
+            <button type="button" class="btn btn-stop" id="stop" style="display:none">停止扫描</button>
+            <button type="button" class="btn btn-sm" id="collapse_config" style="display:none">收起配置</button>
+            <label class="opt-check"><input id="force_refresh" type="checkbox">忽略本地缓存，重新调用识别</label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="status-bar" id="status_bar" style="display:none">
+      <div class="status-top">
+        <div class="status-text" id="status_text"></div>
+        <div class="export-group" id="export_group" style="display:none">
+          <button type="button" class="btn btn-sm" id="save">导出 JSON</button>
+          <button type="button" class="btn btn-sm" id="table">导出 CSV</button>
+        </div>
+      </div>
+      <div class="progress-track" id="progress_track" style="display:none">
+        <div class="progress-fill" id="progress_fill"></div>
+      </div>
+      <div class="filter-row" id="filter_row" style="display:none">
+        <div class="filter-group" id="filter_tabs">
+          <button type="button" class="filter-btn active" data-filter="all">全部（0）</button>
+          <button type="button" class="filter-btn" data-filter="pending_arb">存疑待仲裁（0）</button>
+          <button type="button" class="filter-btn" data-filter="hit">仅看有隐患（0）</button>
+          <button type="button" class="filter-btn" data-filter="fallback">应急与满载告警（0）</button>
+          <button type="button" class="filter-btn" data-filter="clean">正常无隐患（0）</button>
+        </div>
+        <select id="sort_mode" class="sort-select" aria-label="排序方式">
+          <option value="priority">按处置优先级排序（高危/满载置顶）</option>
+          <option value="order">按扫描先后顺序</option>
+        </select>
+      </div>
+    </section>
+
+    <section class="workspace" id="workspace" style="display:none">
+      <aside class="queue-panel" aria-label="监控事件清单">
+        <div class="queue-head">
+          <span id="queue_title">事件清单</span>
+          <span class="queue-kbd">↑ / ↓ 切换</span>
+        </div>
+        <div class="queue-list" id="results"></div>
+      </aside>
+      <section class="detail-panel" id="detail_pane" aria-label="事件双图对照与派单详情"></section>
+    </section>
+  </main>
+
+  <div class="modal" id="zoom_modal" role="dialog" aria-modal="true" aria-labelledby="zoom_title">
+    <div class="modal-box zoom-modal-box">
+      <div class="modal-head">
+        <h3 class="mono" id="zoom_title">全屏大图对照</h3>
+        <div class="modal-head-actions">
+          <button type="button" class="btn btn-sm" id="zoom_boost">提亮暗部</button>
+          <button type="button" class="btn btn-sm" id="close_zoom">关闭</button>
+        </div>
+      </div>
+      <div class="zoom-body" id="zoom_body"></div>
+    </div>
+  </div>
+
+  <div class="modal" id="history_modal" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3>历史工单记录</h3>
+        <div class="modal-head-actions">
+          <a class="btn btn-sm" href="/orders" target="_blank" style="text-decoration:none">查看原始 JSON</a>
+          <button type="button" class="btn btn-sm" id="close_history">关闭</button>
+        </div>
+      </div>
+      <div class="modal-body" id="history_body">正在加载…</div>
+    </div>
+  </div>
+
+  <script src="main.js"></script>
+</body>
+</html>
