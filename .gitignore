@@ -1,4 +1,10 @@
 .env*
+!.env.example
 __pycache__/
 .venv/
 *.sqlite*
+*.zip
+*.log
+logs/
+PROJECT_DEV_ROADMAP.md
+reports/ppt_summary.md

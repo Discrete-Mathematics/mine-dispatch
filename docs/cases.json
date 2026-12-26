@@ -1,146 +1,267 @@
 [
   {
     "code": "R01",
-    "scenario": "专责",
+    "scenario": "专责在岗",
     "expected": "01",
-    "actual": "01"
+    "actual": "01",
+    "is_emergency_fallback": false,
+    "notify_departments": []
   },
   {
     "code": "R01",
-    "scenario": "应急",
+    "scenario": "缺岗应急兜底+通知上级部门",
     "expected": "02",
-    "actual": "02"
+    "actual": "02",
+    "is_emergency_fallback": true,
+    "notify_departments": [
+      "生产部"
+    ]
   },
   {
     "code": "R01",
-    "scenario": "转人工",
+    "scenario": "无应急转人工",
     "expected": null,
-    "actual": null
+    "actual": null,
+    "is_emergency_fallback": false,
+    "notify_departments": [
+      "生产部"
+    ]
   },
   {
     "code": "R02",
-    "scenario": "专责",
+    "scenario": "专责在岗",
     "expected": "01",
-    "actual": "01"
+    "actual": "01",
+    "is_emergency_fallback": false,
+    "notify_departments": []
   },
   {
     "code": "R02",
-    "scenario": "应急",
+    "scenario": "缺岗应急兜底+通知上级部门",
     "expected": "02",
-    "actual": "02"
+    "actual": "02",
+    "is_emergency_fallback": true,
+    "notify_departments": [
+      "生产部"
+    ]
   },
   {
     "code": "R02",
-    "scenario": "转人工",
+    "scenario": "无应急转人工",
     "expected": null,
-    "actual": null
+    "actual": null,
+    "is_emergency_fallback": false,
+    "notify_departments": [
+      "生产部"
+    ]
   },
   {
     "code": "R03",
-    "scenario": "专责",
+    "scenario": "专责在岗",
     "expected": "01",
-    "actual": "01"
+    "actual": "01",
+    "is_emergency_fallback": false,
+    "notify_departments": []
   },
   {
     "code": "R03",
-    "scenario": "应急",
+    "scenario": "缺岗应急兜底+通知上级部门",
     "expected": "02",
-    "actual": "02"
+    "actual": "02",
+    "is_emergency_fallback": true,
+    "notify_departments": [
+      "生产部"
+    ]
   },
   {
     "code": "R03",
-    "scenario": "转人工",
+    "scenario": "无应急转人工",
     "expected": null,
-    "actual": null
+    "actual": null,
+    "is_emergency_fallback": false,
+    "notify_departments": [
+      "生产部"
+    ]
   },
   {
     "code": "R04",
-    "scenario": "专责",
+    "scenario": "专责在岗",
     "expected": "01",
-    "actual": "01"
+    "actual": "01",
+    "is_emergency_fallback": false,
+    "notify_departments": []
   },
   {
     "code": "R04",
-    "scenario": "应急",
+    "scenario": "缺岗应急兜底+通知上级部门",
     "expected": "02",
-    "actual": "02"
+    "actual": "02",
+    "is_emergency_fallback": true,
+    "notify_departments": [
+      "生产部"
+    ]
   },
   {
     "code": "R04",
-    "scenario": "转人工",
+    "scenario": "无应急转人工",
     "expected": null,
-    "actual": null
+    "actual": null,
+    "is_emergency_fallback": false,
+    "notify_departments": [
+      "生产部"
+    ]
   },
   {
     "code": "R05",
-    "scenario": "专责",
+    "scenario": "专责在岗",
     "expected": "01",
-    "actual": "01"
+    "actual": "01",
+    "is_emergency_fallback": false,
+    "notify_departments": []
   },
   {
     "code": "R05",
-    "scenario": "应急",
+    "scenario": "缺岗应急兜底+通知上级部门",
     "expected": "02",
-    "actual": "02"
+    "actual": "02",
+    "is_emergency_fallback": true,
+    "notify_departments": [
+      "生产部"
+    ]
   },
   {
     "code": "R05",
-    "scenario": "转人工",
+    "scenario": "无应急转人工",
     "expected": null,
-    "actual": null
+    "actual": null,
+    "is_emergency_fallback": false,
+    "notify_departments": [
+      "生产部"
+    ]
   },
   {
     "code": "R06",
-    "scenario": "专责",
+    "scenario": "专责在岗",
     "expected": "01",
-    "actual": "01"
+    "actual": "01",
+    "is_emergency_fallback": false,
+    "notify_departments": []
   },
   {
     "code": "R06",
-    "scenario": "应急",
+    "scenario": "缺岗应急兜底+通知上级部门",
     "expected": "02",
-    "actual": "02"
+    "actual": "02",
+    "is_emergency_fallback": true,
+    "notify_departments": [
+      "生产部"
+    ]
   },
   {
     "code": "R06",
-    "scenario": "转人工",
+    "scenario": "无应急转人工",
     "expected": null,
-    "actual": null
+    "actual": null,
+    "is_emergency_fallback": false,
+    "notify_departments": [
+      "生产部"
+    ]
   },
   {
     "code": "R07",
-    "scenario": "专责",
+    "scenario": "专责在岗",
     "expected": "01",
-    "actual": "01"
+    "actual": "01",
+    "is_emergency_fallback": false,
+    "notify_departments": []
   },
   {
     "code": "R07",
-    "scenario": "应急",
+    "scenario": "缺岗应急兜底+通知上级部门",
     "expected": "02",
-    "actual": "02"
+    "actual": "02",
+    "is_emergency_fallback": true,
+    "notify_departments": [
+      "生产部"
+    ]
   },
   {
     "code": "R07",
-    "scenario": "转人工",
+    "scenario": "无应急转人工",
     "expected": null,
-    "actual": null
+    "actual": null,
+    "is_emergency_fallback": false,
+    "notify_departments": [
+      "生产部"
+    ]
   },
   {
     "code": "R08",
-    "scenario": "专责",
+    "scenario": "专责在岗",
     "expected": "01",
-    "actual": "01"
+    "actual": "01",
+    "is_emergency_fallback": false,
+    "notify_departments": []
   },
   {
     "code": "R08",
-    "scenario": "应急",
+    "scenario": "缺岗应急兜底+通知上级部门",
     "expected": "02",
-    "actual": "02"
+    "actual": "02",
+    "is_emergency_fallback": true,
+    "notify_departments": [
+      "生产部"
+    ]
   },
   {
     "code": "R08",
-    "scenario": "转人工",
+    "scenario": "无应急转人工",
     "expected": null,
-    "actual": null
+    "actual": null,
+    "is_emergency_fallback": false,
+    "notify_departments": [
+      "生产部"
+    ]
+  },
+  {
+    "code": "R06-ABSENT",
+    "scenario": "全员值班表-一线人员全休班转应急并通知生产部",
+    "expected": "EMP011",
+    "actual": "EMP011",
+    "is_emergency_fallback": true,
+    "notify_departments": [
+      "生产部"
+    ]
+  },
+  {
+    "code": "R08-PARTIAL",
+    "scenario": "全员值班表-安全管理在岗且班组长缺岗通知生产部",
+    "expected": "EMP001",
+    "actual": "EMP001",
+    "is_emergency_fallback": false,
+    "notify_departments": [
+      "生产部"
+    ]
+  },
+  {
+    "code": "R03-BUSY",
+    "scenario": "专责已派出-转空闲应急兜底并通知生产技术部",
+    "expected": "EMP011",
+    "actual": "EMP011",
+    "is_emergency_fallback": true,
+    "notify_departments": [
+      "生产技术部"
+    ]
+  },
+  {
+    "code": "R03-EXHAUSTED",
+    "scenario": "专责与应急全员已派出-升级调度并推荐召回休班",
+    "expected": null,
+    "actual": null,
+    "is_emergency_fallback": true,
+    "notify_departments": [
+      "生产技术部",
+      "调度指挥中心"
+    ]
   }
 ]
