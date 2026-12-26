@@ -20,8 +20,11 @@ let userPinnedSelection = false
 let detailBoost = false
 let activeFilter = 'all'
 let sortMode = 'priority'
-let batchBusyIds = new Set()
-let currentRosterTotalOnDuty = 0
+let activeView = 'events'
+let overviewTab = 'busy'
+let batchResult = null
+let completedTickets = new Set()
+let humanDecisions = {}
 let stopRequested = false
 let abortController = null
 let activeBatchPrefix = ''
@@ -72,8 +75,20 @@ function setConfigCollapsed(collapsed) {
 }
 
 function updateConfigSummary(demo, fileCount, day, codeCount) {
-  const srcLabel = demo ? '模拟样例' : '在线分析'
+  const srcLabel = demo ? '模拟演示' : '在线分析'
   $('config_summary').textContent = `${srcLabel} · 共 ${fileCount} 张监控图 · 值班日期 ${day} · 已选 ${codeCount} 项风险`
+}
+
+function setActiveView(view) {
+  activeView = view === 'overview' ? 'overview' : 'events'
+  document.querySelectorAll('#view_switch .view-tab').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.view === activeView)
+  })
+  const showEvents = activeView === 'events'
+  $('filter_row').style.display = showEvents ? 'flex' : 'none'
+  $('workspace').style.display = showEvents ? 'grid' : 'none'
+  $('overview_panel').style.display = showEvents ? 'none' : 'block'
+  if (!showEvents) renderOverviewPanel()
 }
 
 function renderRosterInfo(day) {
@@ -81,7 +96,7 @@ function renderRosterInfo(day) {
   const s = rosterSummaryMap[day]
   if (!s) {
     el.className = 'field-hint'
-    el.textContent = '上传后自动识别日期与缺岗部门'
+    el.textContent = '上传后自动识别日期与缺岗'
     return
   }
   let text = `在班 ${s.on_duty} 人 / 共 ${s.total} 人`
@@ -173,7 +188,7 @@ async function init() {
     const infoEl = $('folder_info')
     if (!allFiles.length) {
       infoEl.className = 'field-hint'
-      infoEl.textContent = '支持单选、多选图片或批量选目录'
+      infoEl.textContent = '支持单选/多选图片或文件夹'
       $('pick_files').classList.remove('active')
       $('pick_folder').classList.remove('active')
       return
@@ -239,6 +254,18 @@ async function init() {
     }
   })
 
+  document.querySelectorAll('#view_switch .view-tab').forEach(btn => {
+    btn.onclick = () => setActiveView(btn.dataset.view)
+  })
+
+  document.querySelectorAll('#overview_tabs .filter-btn').forEach(btn => {
+    btn.onclick = () => {
+      overviewTab = btn.dataset.otab
+      document.querySelectorAll('#overview_tabs .filter-btn').forEach(b => b.classList.toggle('active', b === btn))
+      renderOverviewPanel()
+    }
+  })
+
   document.querySelectorAll('#filter_tabs .filter-btn').forEach(btn => {
     btn.onclick = () => {
       activeFilter = btn.dataset.filter
@@ -283,7 +310,7 @@ async function init() {
       else if ($('history_modal').classList.contains('open')) $('history_modal').classList.remove('open')
       return
     }
-    if (!data.length || $('workspace').style.display === 'none') return
+    if (activeView !== 'events' || !data.length || $('workspace').style.display === 'none') return
     if ($('history_modal').classList.contains('open')) return
     const tag = (document.activeElement && document.activeElement.tagName) || ''
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
@@ -311,31 +338,14 @@ function toggleBoost() {
   $('zoom_boost').classList.toggle('btn-active', detailBoost)
 }
 
-function recomputeBusyIds(excludeIndex = -1) {
-  const next = new Set()
-  for (let i = 0; i < data.length; i++) {
-    if (i === excludeIndex) continue
-    const r = data[i]
-    const arb = r.human_arbitration
-    if (arb && (arb.action === 'reject' || (arb.action === 'override' && !arb.risk))) {
-      continue
-    }
-    for (const a of (r.agent2 || [])) {
-      if (a.person && a.person.id) next.add(a.person.id)
-    }
-  }
-  return next
-}
-
 function classifyRecord(r) {
   const orders = r.agent2 || []
   const arb = r.human_arbitration || null
   const isRejected = arb && (arb.action === 'reject' || (arb.action === 'override' && !arb.risk))
 
   let isHit = orders.length > 0
-  let isAllBusy = orders.some(a => a.all_staff_busy || (!a.person && a.risk))
   let isHigh = orders.some(a => a.risk && String(a.risk.level).includes('高'))
-  let isFallback = orders.some(a => a.all_staff_busy || a.is_emergency_fallback || (a.notify_departments && a.notify_departments.length))
+  let isFallback = orders.some(a => a.is_emergency_fallback || a.is_queued || (a.notify_departments && a.notify_departments.length))
   const hasLowConf = !!(r.agent1 && Array.isArray(r.agent1.risks) && r.agent1.risks.some(x => x && x.confidence === 'low'))
   const isUncertainOrigin = !!(r.error || !r.agent1 || (r.agent1 && r.agent1.uncertain) || hasLowConf)
   const needsArb = isUncertainOrigin
@@ -346,7 +356,6 @@ function classifyRecord(r) {
 
   if (isRejected) {
     isHit = false
-    isAllBusy = false
     isHigh = false
     isFallback = false
     isUncertain = false
@@ -355,16 +364,16 @@ function classifyRecord(r) {
 
   let priority = 0
   if (isRejected) priority = 0
-  else if (isAllBusy) priority = 600
+  else if (isHigh && orders.some(a => a.is_queued)) priority = 600
   else if (isHigh && orders.some(a => a.is_emergency_fallback)) priority = 500
   else if (isHigh) priority = 400
   else if (isPendingArb) priority = 350
-  else if (isFallback && orders.some(a => a.is_emergency_fallback)) priority = 300
+  else if (isFallback) priority = 300
   else if (isHit) priority = 200
   else if (isUncertain) priority = 100
   else priority = 0
 
-  return { isHit, isAllBusy, isHigh, isFallback, isClean, isPendingArb, canArbitrate, isRejected, priority }
+  return { isHit, isHigh, isFallback, isClean, isPendingArb, canArbitrate, isRejected, priority }
 }
 
 function getOrderedRefs(visibleOnly = true) {
@@ -409,6 +418,7 @@ function applyFiltersAndSort() {
   }
 
   $('queue_title').textContent = `事件清单（${visibleCount} / ${counts.all} 张）`
+  $('tab_events').textContent = `监控事件与复核（${counts.all}）`
 
   const labels = {
     all: '全部',
@@ -423,25 +433,49 @@ function applyFiltersAndSort() {
   })
 }
 
+function updateBusStrip() {
+  const strip = $('bus_strip')
+  const list = $('bus_log_list')
+  list.replaceChildren()
+  const logs = (batchResult && batchResult.bus_logs) || []
+  if (!logs.length) {
+    strip.style.display = 'none'
+    return
+  }
+  strip.style.display = 'block'
+  const nDedup = logs.filter(l => l.type === 'dedup').length
+  const nMerge = logs.filter(l => l.type === 'merge_upgrade').length
+  const nPrio = logs.filter(l => l.type === 'priority_preempt').length
+  const parts = []
+  if (nDedup) parts.push(`去重合并 ${nDedup} 项`)
+  if (nMerge) parts.push(`近类升级 ${nMerge} 项`)
+  if (nPrio) parts.push(`优先级抢占 ${nPrio} 项`)
+  $('bus_summary').textContent = `总线仲裁记录：${parts.join(' · ')}（点击展开明细）`
+  for (const l of logs) {
+    list.append(make('li', l.message))
+  }
+}
+
 function updateStatusSummary(prefix, total, finishedLabel) {
-  const orders = data.flatMap(r => {
-    const arb = r.human_arbitration
-    if (arb && (arb.action === 'reject' || (arb.action === 'override' && !arb.risk))) return []
-    return r.agent2 || []
-  })
-  const fbCount = orders.filter(a => a.is_emergency_fallback && !a.all_staff_busy).length
-  const busyAlertCount = orders.filter(a => a.all_staff_busy).length
+  const allAssignments = batchResult
+    ? batchResult.incidents.flatMap(inc => inc.role_assignments || [])
+    : []
+  const todoCount = allAssignments.filter(a => a.ticket).length
+  const doneCount = allAssignments.filter(a => a.ticket && completedTickets.has(a.ticket)).length
+  const activeTodos = todoCount - doneCount
+  const queuedCount = allAssignments.filter(a => a.is_queued && !(a.ticket && completedTickets.has(a.ticket))).length
+  const busyPeopleCount = batchResult ? (batchResult.staff_overview.busy_staff || []).length : 0
+  const deptSet = new Set(batchResult ? (batchResult.dept_notifications || []).map(d => d.department) : [])
   const pendingArbCount = cardRefs.filter(ref => ref.flags.isPendingArb).length
-  const arbitratedCount = data.filter(r => !!r.human_arbitration).length
-  const notifySet = new Set(orders.flatMap(a => a.notify_departments || []))
-  const notifyPart = notifySet.size ? ` · 通知上级：${Array.from(notifySet).join('、')}` : ''
-  const busyStaffPart = currentRosterTotalOnDuty > 0
-    ? ` · 在班已派出 ${batchBusyIds.size} / ${currentRosterTotalOnDuty} 人`
-    : ''
-  const alertPart = busyAlertCount > 0 ? ` · 全员满载告警 ${busyAlertCount} 单` : ''
-  const arbPart = (pendingArbCount > 0 || arbitratedCount > 0)
-    ? ` · 存疑待仲裁 ${pendingArbCount} / 已仲裁 ${arbitratedCount}`
-    : ''
+  const incCount = batchResult ? batchResult.incidents.length : 0
+
+  $('tab_overview').textContent = `派单总览 · 人员 Todo（${activeTodos} 单待办）`
+
+  const deptPart = deptSet.size ? ` · 通知部门：${Array.from(deptSet).join('、')}` : ''
+  const queuePart = queuedCount > 0 ? ` · 排队 ${queuedCount} 单` : ''
+  const arbPart = pendingArbCount > 0 ? ` · 存疑待仲裁 ${pendingArbCount}` : ''
+  const donePart = doneCount > 0 ? ` · 已完成 ${doneCount}` : ''
+  const incPart = batchResult ? ` · 仲裁后事件 ${incCount} 项 · 派单 ${todoCount} 项（${busyPeopleCount} 人）` : ''
 
   let validCalls = 0, totalCalls = 0
   for (const r of data) {
@@ -456,15 +490,15 @@ function updateStatusSummary(prefix, total, finishedLabel) {
         if (r.agent1) validCalls += 1
       }
     }
-    for (const a of r.agent2 || []) {
-      totalCalls += (a.attempts && a.attempts.length) || 0
-      if (a.model) validCalls += 1
-    }
+  }
+  if (batchResult && batchResult.agent2_stats) {
+    validCalls += batchResult.agent2_stats.valid_calls || 0
+    totalCalls += batchResult.agent2_stats.total_calls || 0
   }
   const jsonPart = totalCalls > 0 ? ` · JSON 解析率 ${((validCalls / totalCalls) * 100).toFixed(1)}%` : ''
 
   $('status_text').textContent =
-    `${prefix}${finishedLabel}：已处理 ${data.length} / ${total} 张 · 有效工单 ${orders.length} 单 · 应急兜底 ${fbCount} 单${alertPart}${busyStaffPart}${notifyPart}${arbPart}${jsonPart}`
+    `${prefix}${finishedLabel}：已扫 ${data.length} / ${total} 张${incPart}${queuePart}${donePart}${deptPart}${arbPart}${jsonPart}`
 }
 
 function getQueueBadgeAndSummary(r, flags) {
@@ -475,17 +509,11 @@ function getQueueBadgeAndSummary(r, flags) {
   const shortRiskName = displayRisk
     ? String(displayRisk.name || (risksMeta[displayRisk.code] && risksMeta[displayRisk.code].name) || '').replace(/（.*?）|\(.*?\)/g, '').trim()
     : ''
+  const nFiles = (r.bus_incident && r.bus_incident.source_files) ? r.bus_incident.source_files.length : 1
+  const mergeSuffix = nFiles > 1 ? `（合${nFiles}）` : ''
 
   if (flags.isRejected) {
     return { tagText: '无隐患', tagCls: 'ok', title: '正常无隐患', meta: '人工判定没问题' }
-  }
-  if (flags.isAllBusy) {
-    return {
-      tagText: '全员满载',
-      tagCls: 'high',
-      title: `${primary.risk.code} ${shortRiskName}`,
-      meta: '升级调度 · 建议召回休班',
-    }
   }
   if (flags.isPendingArb) {
     return {
@@ -495,32 +523,27 @@ function getQueueBadgeAndSummary(r, flags) {
       meta: '待人工判定',
     }
   }
-  if (arb && arb.action === 'override' && primary) {
-    return {
-      tagText: '已派单',
-      tagCls: 'info',
-      title: `${primary.risk.code} ${shortRiskName}`,
-      meta: primary.person ? `Agent 2 → ${primary.person.name}` : '升级调度',
-    }
-  }
   if (flags.isHigh && primary) {
+    const hasQ = (r.agent2 || []).some(a => a.is_queued)
     return {
-      tagText: '高风险',
+      tagText: hasQ ? '高风险·排队' : '高风险',
       tagCls: 'high',
-      title: `${primary.risk.code} ${shortRiskName}`,
-      meta: primary.person ? `${primary.is_emergency_fallback ? '应急 ' : '派单 '}${primary.person.name}` : '转人工处理',
+      title: `${primary.risk.code} ${shortRiskName}${mergeSuffix}`,
+      meta: `${(r.agent2 || []).length} 个职责协同`,
     }
   }
   if (flags.isHit && primary) {
+    const hasEm = (r.agent2 || []).some(a => a.is_emergency_fallback)
+    const hasQ = (r.agent2 || []).some(a => a.is_queued)
     return {
-      tagText: primary.is_emergency_fallback ? '应急兜底' : '中风险',
+      tagText: hasQ ? '排队' : (hasEm ? '应急' : '中风险'),
       tagCls: 'mid',
-      title: `${primary.risk.code} ${shortRiskName}`,
-      meta: primary.person ? `${primary.is_emergency_fallback ? '应急 ' : '派单 '}${primary.person.name}` : '转人工处理',
+      title: `${primary.risk.code} ${shortRiskName}${mergeSuffix}`,
+      meta: `${(r.agent2 || []).length} 个职责协同`,
     }
   }
   if (r.error || !r.agent1) {
-    return { tagText: '失败', tagCls: 'high', title: '分析失败', meta: '需人工处理' }
+    return { tagText: '失败', tagCls: 'high', title: '分析失败', meta: '待人工判定' }
   }
   return { tagText: '正常', tagCls: 'ok', title: '未检出隐患', meta: '无需派单' }
 }
@@ -530,8 +553,7 @@ function updateQueueItem(ref) {
   const flags = ref.flags
   const el = ref.el
   el.classList.remove('is-busy-alert', 'is-high', 'is-pending-arb', 'is-emergency')
-  if (flags.isAllBusy) el.classList.add('is-busy-alert')
-  else if (flags.isHigh) el.classList.add('is-high')
+  if (flags.isHigh) el.classList.add('is-high')
   else if (flags.isPendingArb) el.classList.add('is-pending-arb')
   else if (flags.isFallback) el.classList.add('is-emergency')
   el.classList.toggle('active', ref === selectedRef)
@@ -627,14 +649,11 @@ function findNextPendingArb(excludeRef) {
 function renderRiskSpecBox(boxEl, code) {
   boxEl.replaceChildren()
   if (!code) {
-    boxEl.append(make('div', '判定为正常无隐患或误报：提交后将释放已占用的在班人员，不生成派单工单。'))
+    boxEl.append(make('div', '判定为无隐患，不生成派单。'))
     return
   }
   const info = risksMeta[code]
-  if (!info) {
-    boxEl.append(make('div', '未找到对应风险项说明。'))
-    return
-  }
+  if (!info) return
   const addRow = (k, v) => {
     if (!v) return
     const row = make('div', '', 'risk-spec-row')
@@ -643,163 +662,102 @@ function renderRiskSpecBox(boxEl, code) {
   }
   addRow('正例特征：', info.positive || '')
   addRow('排除情况：', info.exclude || '')
-  if (info.roles && info.roles.length) {
-    addRow('派单职责：', info.roles.join(' / '))
-  }
-}
-
-function buildArbSummaryText(arb) {
-  const parts = [arb.status_label]
-  if (arb.action === 'reject') {
-    parts.push('已释放关联在班人员，工单标记为误报')
-  } else if (arb.action === 'override' && !arb.risk) {
-    parts.push('无需派单')
-  } else if (arb.action === 'override' && arb.risk) {
-    parts.push(`判定风险：${arb.risk.code} ${arb.risk.name}`)
-    const ord = arb.dispatch_order
-    if (ord) {
-      if (ord.all_staff_busy) {
-        parts.push(`Agent 2 结果：${ord.dispatch_type || '全员已派出·升级调度'}`)
-      } else if (ord.person) {
-        parts.push(`Agent 2 结果：${ord.dispatch_type || '已派单'}（${ord.person.name} ${ord.person.id}）`)
-      } else {
-        parts.push(`Agent 2 结果：${ord.dispatch_type || '转人工处理'}`)
-      }
-      if (ord.notify_departments && ord.notify_departments.length) {
-        parts.push(`通知上级：${ord.notify_departments.join('、')}`)
-      }
-    }
-  } else {
-    parts.push('人工复核通过，维持原识别与派单结果')
-  }
-  if (arb.note) parts.push(`说明：${arb.note}`)
-  return parts.join(' · ')
+  if (info.roles && info.roles.length) addRow('所需职责：', info.roles.join(' / '))
 }
 
 function buildOutcomeNodes(r, container) {
   const arb = r.human_arbitration || null
   const isOverridden = !!(arb && arb.action === 'override')
-  const isClearedByArb = !!(arb && (arb.action === 'reject' || (arb.action === 'override' && !arb.risk)))
+  const isCleared = !!(arb && !arb.risk)
+  const inc = r.bus_incident || null
 
-  if (isOverridden && r.agent2 && r.agent2.length) {
-    for (const a of r.agent2) {
-      const t = a.risk || {}
-      const person = a.person
-      const isHigh = String(t.level || '').includes('高')
-      const box = make('div', '', 'order-item')
-
-      const title = make('div', '', 'order-title')
-      title.append(
-        make('span', isHigh ? '高风险' : '中风险', `level-tag ${isHigh ? 'high' : 'mid'}`),
-        make('span', `${t.code || ''} ${t.name || ''}`),
-      )
-      if (a.all_staff_busy) title.append(make('span', '全员已派出·升级调度', 'level-tag high'))
-      else if (a.is_emergency_fallback) title.append(make('span', a.dispatch_type || '应急兜底派单', 'level-tag mid'))
-      else if (a.dispatch_type) title.append(make('span', a.dispatch_type, 'level-tag ok'))
-      box.append(title)
-
-      if (a.all_staff_busy) {
-        box.append(make('div', a.reason || '当前相关在班及应急人员均已派出，请立即升级调度', 'alert-line'))
-        if (a.standby_recall && a.standby_recall.length) {
-          const listText = a.standby_recall.map(p => `${p.name}（${p.id} · ${p.job}）`).join('、')
-          box.append(make('div', `建议召回休班备勤人员：${listText}`, 'recall-line'))
-        }
-      } else {
-        const dispatch = make('div', '', 'order-dispatch')
-        if (person) {
-          dispatch.append(
-            make('span', `派遣人员：${person.name}（${person.id}）`),
-            make('span', a.duty_status ? '今日值班：是' : '今日值班：否', `level-tag ${a.duty_status ? 'ok' : 'high'}`),
-            make('span', `工单号 ${a.ticket}`, 'mono'),
-          )
-        } else {
-          dispatch.append(make('span', '无可用值班人员，请人工处理', 'level-tag high'))
-        }
-        box.append(dispatch)
-      }
-
-      if (a.notify_departments && a.notify_departments.length) {
-        box.append(make('div', `需通知上级部门：${a.notify_departments.join('、')}`, 'notify-line'))
-      }
-      if (t.evidence) box.append(make('p', `依据：${t.evidence}`, 'order-ev'))
-      container.append(box)
-    }
-  } else if (isOverridden && (!r.agent2 || !r.agent2.length)) {
+  if (isCleared) {
     const head = make('div', '', 'res-head')
     head.append(make('span', '正常无隐患', 'level-tag ok'))
-    container.append(head, make('div', '人工判定没问题（无隐患），无需派单。', 'plain-msg'))
-  } else if (r.error || !r.agent1) {
-    const head = make('div', '', 'res-head')
-    head.append(make('span', '分析失败', 'level-tag high'))
-    container.append(head, make('div', r.error || '模型调用或格式解析失败，请人工复核', 'err-msg'))
-  } else if (r.agent1.uncertain && !isOverridden) {
+    container.append(head, make('div', '人工判定没问题，无需派单。', 'plain-msg'))
+    return
+  }
+
+  if (r.agent1 && r.agent1.uncertain && !isOverridden) {
     const head = make('div', '', 'res-head')
     head.append(make('span', '存疑 · 待人工判定', 'level-tag mid'))
-    container.append(head, make('div', r.agent1.summary || '画面存在遮挡或光照异常，无法自动确定，请人工判定。', 'plain-msg'))
+    container.append(head, make('div', r.agent1.summary || '画面存在遮挡或光照异常，请人工判定。', 'plain-msg'))
     if (Array.isArray(r.agent1.risks) && r.agent1.risks.length) {
       for (const item of r.agent1.risks) {
         const meta = risksMeta[item.code] || {}
         const rName = item.name || meta.name || ''
-        const clue = make('div', `疑似：${item.code} ${rName}${item.evidence ? ' — ' + item.evidence : ''}（待人工判定后派单）`, 'notify-line')
-        container.append(clue)
+        container.append(make('div', `疑似：${item.code} ${rName}${item.evidence ? ' — ' + item.evidence : ''}（待人工判定后派单）`, 'notify-line'))
       }
     }
-  } else if (!r.agent2 || !r.agent2.length) {
+    return
+  }
+
+  if ((r.error || !r.agent1) && !isOverridden) {
+    const head = make('div', '', 'res-head')
+    head.append(make('span', '分析失败', 'level-tag high'))
+    container.append(head, make('div', r.error || '模型调用或解析失败，请人工判定。', 'err-msg'))
+    return
+  }
+
+  const orders = r.agent2 || []
+  if (!orders.length) {
     const head = make('div', '', 'res-head')
     head.append(make('span', '正常无隐患', 'level-tag ok'))
-    container.append(head, make('div', '未检出已勾选的风险项，无需派单。', 'plain-msg'))
-  } else {
-    for (const a of r.agent2) {
-      const t = a.risk || {}
-      const person = a.person
-      const isHigh = String(t.level || '').includes('高')
-      const box = make('div', '', 'order-item')
-
-      const title = make('div', '', 'order-title')
-      title.append(
-        make('span', isHigh ? '高风险' : '中风险', `level-tag ${isHigh ? 'high' : 'mid'}`),
-        make('span', `${t.code || ''} ${t.name || ''}`),
-      )
-      if (isClearedByArb) title.append(make('span', '已驳回误报', 'level-tag muted'))
-      else if (a.all_staff_busy) title.append(make('span', '全员已派出·升级调度', 'level-tag high'))
-      else if (a.is_emergency_fallback) title.append(make('span', a.dispatch_type || '应急兜底派单', 'level-tag mid'))
-      else if (a.dispatch_type) title.append(make('span', a.dispatch_type, 'level-tag ok'))
-      box.append(title)
-
-      if (a.all_staff_busy && !isClearedByArb) {
-        box.append(make('div', a.reason || '当前相关在班及应急人员均已派出，请立即升级调度', 'alert-line'))
-        if (a.standby_recall && a.standby_recall.length) {
-          const listText = a.standby_recall.map(p => `${p.name}（${p.id} · ${p.job}）`).join('、')
-          box.append(make('div', `建议召回休班备勤人员：${listText}`, 'recall-line'))
-        }
-      } else if (!isClearedByArb) {
-        const dispatch = make('div', '', 'order-dispatch')
-        if (person) {
-          dispatch.append(
-            make('span', `派遣人员：${person.name}（${person.id}）`),
-            make('span', a.duty_status ? '今日值班：是' : '今日值班：否', `level-tag ${a.duty_status ? 'ok' : 'high'}`),
-            make('span', `工单号 ${a.ticket}`, 'mono'),
-          )
-        } else {
-          dispatch.append(make('span', '无可用值班人员，请人工处理', 'level-tag high'))
-        }
-        box.append(dispatch)
-      }
-
-      if (a.notify_departments && a.notify_departments.length && !isClearedByArb) {
-        box.append(make('div', `需通知上级部门：${a.notify_departments.join('、')}`, 'notify-line'))
-      }
-      if (t.evidence) box.append(make('p', `证据：${t.evidence}`, 'order-ev'))
-      container.append(box)
-    }
+    container.append(head, make('div', '未检出风险项，无需派单。', 'plain-msg'))
+    return
   }
+
+  const title = make('div', '', 'order-title')
+  const level = inc ? inc.level : orders[0].level
+  const isHigh = String(level || '').includes('高')
+  title.append(
+    make('span', isHigh ? '高风险' : '中风险', `level-tag ${isHigh ? 'high' : 'mid'}`),
+    make('span', inc ? `${inc.code} ${inc.name}` : `${orders[0].code} ${orders[0].name}`),
+  )
+  container.append(title)
+
+  if (inc && inc.evidence) {
+    container.append(make('p', `依据：${inc.evidence}`, 'order-ev'))
+  }
+
+  const roleList = make('div', '', 'role-dispatch-list')
+  for (const a of orders) {
+    const row = make('div', '', 'role-row')
+    const top = make('div', '', 'role-row-top')
+    top.append(make('span', `职责：${a.role}`, 'level-tag info'))
+
+    if (a.person) {
+      top.append(make('span', `${a.person.name}（${a.person.id} · ${a.person.job}）`))
+    } else {
+      top.append(make('span', '待人工处理', 'level-tag high'))
+    }
+
+    const dCls = a.is_queued ? 'mid' : (a.is_emergency_fallback ? 'mid' : 'ok')
+    top.append(make('span', a.dispatch_type, `level-tag ${dCls}`))
+
+    if (a.ticket) {
+      const done = completedTickets.has(a.ticket)
+      const qLabel = done ? '已完成' : (a.queue_pos > 1 ? `排队 #${a.queue_pos}` : '执行中 #1')
+      const qCls = done ? 'ok' : (a.queue_pos > 1 ? 'mid' : 'info')
+      top.append(make('span', qLabel, `level-tag ${qCls}`))
+      top.append(make('span', a.ticket, 'mono'))
+    }
+    row.append(top)
+
+    if (a.notify_departments && a.notify_departments.length) {
+      row.append(make('div', `已通知上级部门：${a.notify_departments.join('、')}`, 'notify-line'))
+    }
+    row.append(make('div', a.reason || '', 'role-row-sub'))
+    roleList.append(row)
+  }
+  container.append(roleList)
 }
 
 function collectAiBoxes(r) {
   const entries = []
   const rawRisks = (r.agent1 && Array.isArray(r.agent1.risks) && r.agent1.risks.length)
     ? r.agent1.risks
-    : (r.original_agent2 || r.agent2 || []).map(a => a && a.risk).filter(Boolean)
+    : []
 
   for (const item of rawRisks) {
     if (!item || !item.code) continue
@@ -884,50 +842,89 @@ function drawAnnotatedCanvas(canvas, imgUrl, boxEntries, emptyLabel = '') {
   img.src = imgUrl
 }
 
-async function submitArbitrationForRef(ref, action, extra = {}) {
-  const r = ref.record
-  const primaryOrder = (r.agent2 && r.agent2[0]) || null
-  const origTicket = (r.original_agent2 && r.original_agent2[0] && r.original_agent2[0].ticket)
-    || (primaryOrder && primaryOrder.ticket)
-    || ''
-  const payload = {
+async function runBatchBusArbitration(demo) {
+  const events = data.map(r => ({
     file: r.file,
-    day: r.day || currentDay,
-    demo: !!r.demo,
-    action,
-    ticket: origTicket,
-    risk_code: extra.risk_code !== undefined ? extra.risk_code : ((primaryOrder && primaryOrder.risk && primaryOrder.risk.code) || ''),
-    note: extra.note || '',
-  }
-  if (action === 'override') {
-    payload.busy_ids = Array.from(recomputeBusyIds(ref.index))
-    payload.staff = getCurrentStaffList(r.day || currentDay)
-  }
-  const res = await fetch('/arbitrate', {
+    agent1: r.agent1 || null,
+    error: r.error || null,
+    human_decision: humanDecisions[r.file] || null,
+  }))
+  const res = await fetch('/batch/arbitrate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Mine': '1' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      day: currentDay,
+      demo: !!demo,
+      events,
+      staff: getCurrentStaffList(currentDay),
+    }),
   })
   if (!res.ok) {
     throw new Error(await res.text())
   }
-  const rec = await res.json()
-  r.human_arbitration = rec
-  if (action === 'override') {
-    if (r.original_agent2 === undefined) r.original_agent2 = r.agent2 || []
-    r.agent2 = rec.dispatch_order ? [rec.dispatch_order] : []
+  batchResult = await res.json()
+
+  // Map merged incidents back to each file record
+  const byFile = {}
+  for (const inc of (batchResult.incidents || [])) {
+    for (const fn of (inc.source_files || [])) {
+      byFile[fn] = byFile[fn] || []
+      byFile[fn].push(inc)
+    }
   }
-  batchBusyIds = recomputeBusyIds()
-  for (const otherRef of cardRefs) {
-    otherRef.flags = classifyRecord(otherRef.record)
-    updateQueueItem(otherRef)
+  for (const ref of cardRefs) {
+    const r = ref.record
+    const hitIncs = byFile[r.file] || []
+    if (hitIncs.length) {
+      // Pick highest-priority incident containing this file
+      r.bus_incident = hitIncs[0]
+      r.agent2 = hitIncs.flatMap(x => x.role_assignments || [])
+    } else {
+      r.bus_incident = null
+      r.agent2 = []
+    }
+    ref.flags = classifyRecord(r)
+    updateQueueItem(ref)
   }
+
+  updateBusStrip()
   applyFiltersAndSort()
-  updateStatusSummary(activeBatchPrefix, activeBatchTotal, activeBatchFinishedLabel)
-  if (selectedRef === ref) {
+  if (!userPinnedSelection) {
+    const vis = getOrderedRefs(true)
+    if (vis.length) selectRef(vis[0], false)
+    else renderDetailPane()
+  } else {
     renderDetailPane()
   }
-  return rec
+  renderOverviewPanel()
+  updateStatusSummary(activeBatchPrefix, activeBatchTotal, activeBatchFinishedLabel)
+}
+
+async function submitUncertainDecision(ref, riskCode, note) {
+  const r = ref.record
+  const res = await fetch('/arbitrate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Mine': '1' },
+    body: JSON.stringify({
+      file: r.file,
+      day: r.day || currentDay,
+      demo: !!r.demo,
+      action: 'override',
+      ticket: '',
+      risk_code: riskCode,
+      note: note || '',
+      staff: getCurrentStaffList(r.day || currentDay),
+      busy_ids: [],
+    }),
+  })
+  if (!res.ok) throw new Error(await res.text())
+  const rec = await res.json()
+  r.human_arbitration = {
+    ...rec,
+    status_label: riskCode ? '人工判定有问题 · 已进入总线派单' : '人工判定没问题',
+  }
+  humanDecisions[r.file] = { action: 'override', risk_code: riskCode, note: note || '' }
+  await runBatchBusArbitration(currentIsDemo)
 }
 
 function renderDetailPane() {
@@ -943,21 +940,19 @@ function renderDetailPane() {
   const r = ref.record
   const flags = ref.flags
   const arb = r.human_arbitration || null
-  const primaryOrder = (r.agent2 && r.agent2[0]) || null
-  const isClearedByArb = !!(arb && (arb.action === 'reject' || (arb.action === 'override' && !arb.risk)))
-  const hasHazard = !!(r.agent2 && r.agent2.length)
-  const hasAiHit = !!(r.agent1 && Array.isArray(r.agent1.risks) && r.agent1.risks.length) || !!(r.original_agent2 && r.original_agent2.length) || hasHazard
+  const isCleared = !!(arb && !arb.risk)
+  const hasAiHit = !!(r.agent1 && Array.isArray(r.agent1.risks) && r.agent1.risks.length) || !!(r.agent2 && r.agent2.length)
   const showDual = hasAiHit || flags.canArbitrate
   const aiBoxes = collectAiBoxes(r)
 
-  // 1. Header & Quick Navigation
+  // 1. Header
   const nav = getSelectionNavState()
   const head = make('div', '', 'detail-head')
   const headLeft = make('div', '', 'detail-head-left')
   headLeft.append(
     make('span', r.file, 'detail-file'),
     make('span', nav.posText, 'detail-pos mono'),
-    make('span', `日期 ${r.day || currentDay}${r.demo ? ' · 模拟样例' : ''}`, 'detail-pos'),
+    make('span', `日期 ${r.day || currentDay}`, 'detail-pos'),
   )
 
   const headActions = make('div', '', 'detail-actions')
@@ -985,7 +980,26 @@ function renderDetailPane() {
   head.append(headLeft, headActions)
   pane.append(head)
 
-  // 2. Side-by-Side Comparison (AI Annotated vs Original)
+  // Merged evidence strip if bus combined multiple frames into one incident
+  if (r.bus_incident && Array.isArray(r.bus_incident.source_files) && r.bus_incident.source_files.length > 1) {
+    const strip = make('div', '', 'merged-file-strip')
+    strip.append(make('span', `总线已合并 ${r.bus_incident.source_files.length} 张关联图像为同一工单：`))
+    for (const fn of r.bus_incident.source_files) {
+      const chip = make('button', fn, `merged-chip${fn === r.file ? ' active' : ''}`)
+      chip.type = 'button'
+      chip.onclick = () => {
+        const target = cardRefs.find(x => x.record.file === fn)
+        if (target) {
+          userPinnedSelection = true
+          selectRef(target, true)
+        }
+      }
+      strip.append(chip)
+    }
+    pane.append(strip)
+  }
+
+  // 2. Side-by-Side Comparison
   const compare = make('div', '', `detail-compare${showDual ? '' : ' single'}`)
   if (showDual) {
     const aiFig = make('figure', '', 'compare-box')
@@ -1022,13 +1036,13 @@ function renderDetailPane() {
   compare.append(origFig)
   pane.append(compare)
 
-  // 3. Detection & Agent 2 Dispatch Outcome
+  // 3. Outcome & Multi-Role Dispatch
   const secOut = make('div', '', 'detail-section')
   secOut.append(make('h4', '识别与派单结果', 'detail-section-title'))
   buildOutcomeNodes(r, secOut)
   if (arb) {
-    const sumCls = arb.action === 'confirm' ? 'ok' : (isClearedByArb ? 'muted' : '')
-    secOut.append(make('div', buildArbSummaryText(arb), `arb-summary ${sumCls}`))
+    const notePart = arb.note ? ` · 说明：${arb.note}` : ''
+    secOut.append(make('div', `${arb.status_label}${notePart}`, `arb-summary ${isCleared ? 'ok' : ''}`))
   }
   pane.append(secOut)
 
@@ -1040,13 +1054,11 @@ function renderDetailPane() {
     const row = make('div', '', 'arb-row')
     const statusWrap = make('div', '', 'arb-status')
     if (arb) {
-      const cls = isClearedByArb ? 'ok' : 'info'
-      statusWrap.append(make('span', arb.status_label, `level-tag ${cls}`))
+      statusWrap.append(make('span', arb.status_label, `level-tag ${isCleared ? 'ok' : 'info'}`))
       if (arb.timestamp) statusWrap.append(make('span', arb.timestamp.replace('T', ' '), 'mono'))
     } else {
       statusWrap.append(make('span', '存疑 · 待人工判定', 'level-tag mid'))
     }
-
     const rowActions = make('div', '', 'arb-actions')
     const nextPending = findNextPendingArb(ref)
     if (nextPending) {
@@ -1073,7 +1085,6 @@ function renderDetailPane() {
     const tentativeCode = r.agent1 && Array.isArray(r.agent1.risks) && r.agent1.risks[0] && r.agent1.risks[0].code
     riskSelect.value =
       (arb && arb.risk && arb.risk.code) ||
-      (primaryOrder && primaryOrder.risk && primaryOrder.risk.code) ||
       (tentativeCode && risksMeta[tentativeCode] ? tentativeCode : '') ||
       (riskCodes[0] || '')
     riskLabel.append(riskSelect)
@@ -1103,10 +1114,7 @@ function renderDetailPane() {
       issueBtn.disabled = true
       okBtn.disabled = true
       try {
-        await submitArbitrationForRef(ref, 'override', {
-          risk_code: riskCode,
-          note: noteInput.value.trim(),
-        })
+        await submitUncertainDecision(ref, riskCode, noteInput.value.trim())
       } catch (e) {
         errMsg.textContent = '提交失败：' + e.message
         issueBtn.disabled = false
@@ -1122,20 +1130,20 @@ function renderDetailPane() {
     pane.append(secArb)
   }
 
-  // 5. Expandable Dual-Agent JSON Viewer
+  // 5. Expandable Raw JSON Viewer
   const details = make('details', '', 'json-box')
   details.append(make('summary', '查看原始 JSON 数据'))
   const split = make('div', '', 'json-split')
 
   const p1 = make('div', '', 'json-pane')
   p1.append(
-    make('div', 'Agent 1 · 视觉识别输出 JSON', 'json-pane-head'),
+    make('div', 'Agent 1 · 视觉识别输出', 'json-pane-head'),
     make('pre', JSON.stringify(r.agent1, null, 2)),
   )
 
   const p2 = make('div', '', 'json-pane')
   const p2Head = make('div', '', 'json-pane-head')
-  p2Head.append(make('span', 'Agent 2 · 派单与人工仲裁 JSON'))
+  p2Head.append(make('span', '总线仲裁与派单输出'))
   const copyBtn = make('button', '复制完整 JSON', 'btn btn-sm')
   copyBtn.type = 'button'
   copyBtn.onclick = async () => {
@@ -1148,22 +1156,181 @@ function renderDetailPane() {
     }
   }
   p2Head.append(copyBtn)
-  let a2View = r.agent2 || []
-  if (r.human_arbitration) {
-    a2View = r.original_agent2 !== undefined
-      ? { original_agent2: r.original_agent2, orders: r.agent2 || [], human_arbitration: r.human_arbitration }
-      : { orders: r.agent2 || [], human_arbitration: r.human_arbitration }
-  }
-  p2.append(p2Head, make('pre', JSON.stringify(a2View, null, 2)))
+  p2.append(p2Head, make('pre', JSON.stringify({ bus_incident: r.bus_incident || null, orders: r.agent2 || [], human_arbitration: r.human_arbitration || null }, null, 2)))
   split.append(p1, p2)
   details.append(split)
   pane.append(details)
 }
 
+function renderOverviewPanel() {
+  const body = $('overview_body')
+  body.replaceChildren()
+  if (!batchResult) {
+    body.append(make('div', '完成扫描并执行总线仲裁后，这里将按人员展示待办 Todo 与在岗情况。', 'detail-empty'))
+    return
+  }
+
+  const ov = batchResult.staff_overview || { busy_staff: [], idle_staff: [], off_duty_staff: [] }
+  const busy = ov.busy_staff || []
+  const idle = ov.idle_staff || []
+  const off = ov.off_duty_staff || []
+  const depts = batchResult.dept_notifications || []
+
+  const tabLabels = {
+    busy: `有单执行中（${busy.length} 人）`,
+    idle: `在班空闲（${idle.length} 人）`,
+    off_duty: `休班与部门通知（${off.length} 人）`,
+  }
+  document.querySelectorAll('#overview_tabs .filter-btn').forEach(btn => {
+    btn.textContent = tabLabels[btn.dataset.otab]
+  })
+
+  if (overviewTab === 'busy') {
+    if (!busy.length) {
+      body.append(make('div', '当前暂无已派单的执行人员。', 'queue-empty'))
+      return
+    }
+    const grid = make('div', '', 'staff-grid')
+    for (const s of busy) {
+      const card = make('div', '', 'staff-card')
+      const head = make('div', '', 'staff-head')
+      const left = make('div', '')
+      left.append(
+        make('div', `${s.name}（${s.id}）`, 'staff-name'),
+        make('div', `${s.job} · ${s.dept} · 上级：${s.parent}`, 'staff-meta'),
+      )
+      const activeCount = s.todos.filter(t => !(t.ticket && completedTickets.has(t.ticket))).length
+      head.append(
+        left,
+        make('span', activeCount > 0 ? `待办 ${activeCount} / ${s.todos.length}` : '全部已完成', `level-tag ${activeCount > 0 ? 'info' : 'ok'}`),
+      )
+      card.append(head)
+
+      const list = make('div', '', 'todo-list')
+      let activeRank = 0
+      for (const t of s.todos) {
+        const done = !!(t.ticket && completedTickets.has(t.ticket))
+        if (!done) activeRank++
+        const isHigh = String(t.level || '').includes('高')
+        const item = make('div', '', `todo-item ${done ? 'is-done' : (isHigh ? 'is-high' : 'is-mid')}`)
+
+        const top = make('div', '', 'todo-top')
+        const posText = done ? '已完成' : (activeRank === 1 ? '执行中 #1' : `排队中 #${activeRank}`)
+        const posCls = done ? 'ok' : (activeRank === 1 ? 'info' : 'mid')
+        top.append(
+          make('span', posText, `level-tag ${posCls}`),
+          make('span', isHigh ? '高风险' : '中风险', `level-tag ${isHigh ? 'high' : 'mid'}`),
+          make('span', `${t.code} ${t.name}`, 'todo-title-text'),
+        )
+        item.append(top)
+
+        const fileDesc = (t.source_files || []).length > 1
+          ? `合并 ${t.source_files.length} 张图`
+          : ((t.source_files || [])[0] || '')
+        const notifyTxt = (t.notify_departments && t.notify_departments.length)
+          ? ` · 通知 ${t.notify_departments.join('、')}`
+          : ''
+        item.append(make('div', `职责：${t.role} · ${t.dispatch_type} · ${fileDesc}${notifyTxt}`, 'todo-sub'))
+
+        const actions = make('div', '', 'todo-actions')
+        if (t.ticket) {
+          const doneBtn = make('button', done ? '撤销完成' : '标记完成', 'btn btn-sm')
+          doneBtn.type = 'button'
+          doneBtn.onclick = () => {
+            if (completedTickets.has(t.ticket)) completedTickets.delete(t.ticket)
+            else completedTickets.add(t.ticket)
+            renderOverviewPanel()
+            if (selectedRef) renderDetailPane()
+            updateStatusSummary(activeBatchPrefix, activeBatchTotal, activeBatchFinishedLabel)
+          }
+          actions.append(doneBtn)
+        }
+        const firstFile = (t.source_files || [])[0]
+        if (firstFile) {
+          const viewBtn = make('button', '查看双图', 'btn btn-sm')
+          viewBtn.type = 'button'
+          viewBtn.onclick = () => {
+            const target = cardRefs.find(x => x.record.file === firstFile)
+            setActiveView('events')
+            if (target) {
+              activeFilter = 'all'
+              document.querySelectorAll('#filter_tabs .filter-btn').forEach(b => b.classList.toggle('active', b.dataset.filter === 'all'))
+              applyFiltersAndSort()
+              userPinnedSelection = true
+              selectRef(target, true)
+            }
+          }
+          actions.append(viewBtn)
+        }
+        item.append(actions)
+        list.append(item)
+      }
+      card.append(list)
+      grid.append(card)
+    }
+    body.append(grid)
+    return
+  }
+
+  if (overviewTab === 'idle') {
+    if (!idle.length) {
+      body.append(make('div', '今日在班人员均已分配待办。', 'queue-empty'))
+      return
+    }
+    const grid = make('div', '', 'idle-grid')
+    for (const p of idle) {
+      const card = make('div', '', 'idle-card')
+      card.append(
+        make('div', `${p.name}（${p.id}）`, 'staff-name'),
+        make('div', `${p.job} · ${p.dept}`, 'staff-meta'),
+        make('div', `上级部门：${p.parent}`, 'staff-meta'),
+        make('span', '在班空闲 · 待命', 'level-tag ok'),
+      )
+      grid.append(card)
+    }
+    body.append(grid)
+    return
+  }
+
+  // off_duty + dept notifications
+  if (depts.length) {
+    body.append(make('h4', '已触发的上级部门通知', 'overview-subtitle'))
+    const dList = make('div', '', 'dept-notice-list')
+    for (const d of depts) {
+      const card = make('div', '', 'dept-notice-card')
+      card.append(
+        make('div', `通知部门：${d.department}`, 'dept-notice-title'),
+        make('div', `涉及事项：${d.reasons.join('；')}`, 'dept-notice-sub'),
+        make('div', `关联图像：${d.files.join('、')}`, 'dept-notice-sub mono'),
+      )
+      dList.append(card)
+    }
+    body.append(dList)
+  }
+
+  body.append(make('h4', '今日休班人员清单', 'overview-subtitle'))
+  if (!off.length) {
+    body.append(make('div', '今日无休班人员。', 'queue-empty'))
+    return
+  }
+  const grid = make('div', '', 'idle-grid')
+  for (const p of off) {
+    const card = make('div', '', 'idle-card')
+    card.append(
+      make('div', `${p.name}（${p.id}）`, 'staff-name'),
+      make('div', `${p.job} · ${p.dept}`, 'staff-meta'),
+      make('div', `上级部门：${p.parent}`, 'staff-meta'),
+      make('span', '今日休班', 'level-tag muted'),
+    )
+    grid.append(card)
+  }
+  body.append(grid)
+}
+
 function openZoomModal(ref) {
   const r = ref.record
   const flags = ref.flags
-  const hasAiHit = !!(r.agent1 && Array.isArray(r.agent1.risks) && r.agent1.risks.length) || !!(r.original_agent2 && r.original_agent2.length) || !!(r.agent2 && r.agent2.length)
+  const hasAiHit = !!(r.agent1 && Array.isArray(r.agent1.risks) && r.agent1.risks.length) || !!(r.agent2 && r.agent2.length)
   const showDual = hasAiHit || flags.canArbitrate
   const aiBoxes = collectAiBoxes(r)
 
@@ -1182,7 +1349,7 @@ function openZoomModal(ref) {
       aiCanvas,
       ref.thumbUrl,
       aiBoxes,
-      hasAiHit ? '模型未返回坐标框，请结合右侧原图与文字证据核验' : 'AI 未标记风险区域',
+      hasAiHit ? '无坐标框，请结合文字依据核验' : '未标记风险区域',
     )
     aiFrame.append(aiCanvas)
     aiFig.append(aiFrame)
@@ -1190,7 +1357,7 @@ function openZoomModal(ref) {
   }
 
   const origFig = make('figure', '', 'zoom-fig')
-  origFig.append(make('div', showDual ? '原始事件图（无框对照）' : '监控图像', 'zoom-fig-head'))
+  origFig.append(make('div', showDual ? '原始事件图' : '监控图像', 'zoom-fig-head'))
   const origFrame = make('div', '', 'zoom-media-frame')
   const origImg = Object.assign(make('img', '', `compare-img${detailBoost ? ' boost' : ''}`), {
     src: ref.thumbUrl,
@@ -1258,13 +1425,13 @@ async function start(demo) {
     }
     renderRosterInfo(day)
     files = await Promise.all([
-      loadDemoImage('/samples/000000000002.jpg', 'CLEAR_000000000002.jpg', 'CLEAR', '正常样本 · 未检出风险'),
-      loadDemoImage('/samples/000000000001.jpg', 'R03_000000000001.jpg', 'R03', '护帮板异常 #1 · 支护陈杰'),
-      loadDemoImage('/samples/000000000006.jpg', 'FALLBACK_000000000006.jpg', 'FALLBACK', '一线缺岗 · 应急赵刚'),
-      loadDemoImage('/samples/000000000003.jpg', 'R03_000000000003.jpg', 'R03', '护帮板异常 #2 · 应急孙涛'),
-      loadDemoImage('/samples/000000000004.jpg', 'R03_000000000004.jpg', 'R03', '护帮板异常 #3 · 全员已派出升级'),
-      loadDemoImage('/samples/000000000007.jpg', 'R08_000000000007.jpg', 'R08', '矿工摔倒（高风险）· 安管张伟'),
-      loadDemoImage('/samples/000000000005.jpg', 'UNCERTAIN_000000000005.jpg', 'UNCERTAIN', '存疑样例 · 逆光遮挡待人工仲裁'),
+      loadDemoImage('/samples/000000000002.jpg', 'CLEAR_000000000002.jpg', 'CLEAR', '正常样本'),
+      loadDemoImage('/samples/000000000001.jpg', 'R06_000000000001.jpg', 'R06', '中风险倚靠（先扫）'),
+      loadDemoImage('/samples/000000000003.jpg', 'R03_000000000003.jpg', 'R03', '护帮板异常 #1'),
+      loadDemoImage('/samples/000000000004.jpg', 'R03_000000000004.jpg', 'R03', '护帮板异常 #2（总线合并）'),
+      loadDemoImage('/samples/000000000006.jpg', 'R02_000000000006.jpg', 'R02', '大块煤高风险（多职责）'),
+      loadDemoImage('/samples/000000000007.jpg', 'R08_000000000007.jpg', 'R08', '矿工摔倒高风险（抢占）'),
+      loadDemoImage('/samples/000000000005.jpg', 'UNCERTAIN_000000000005.jpg', 'UNCERTAIN', '存疑待人工判定'),
     ])
   }
 
@@ -1277,11 +1444,12 @@ async function start(demo) {
   stopRequested = false
   userPinnedSelection = false
   selectedRef = null
-  batchBusyIds = new Set()
-  currentRosterTotalOnDuty = (rosterSummaryMap[day] && rosterSummaryMap[day].on_duty) || 0
+  batchResult = null
+  completedTickets = new Set()
+  humanDecisions = {}
   activeBatchPrefix = demo ? '模拟演示' : '在线分析'
   activeBatchTotal = files.length
-  activeBatchFinishedLabel = '进行中'
+  activeBatchFinishedLabel = '扫描中'
 
   document.body.classList.add('has-results')
   updateConfigSummary(demo, files.length, day, codes.length)
@@ -1293,11 +1461,12 @@ async function start(demo) {
   $('stop_collapsed').style.display = 'inline-block'
   $('stop_collapsed').disabled = false
   $('status_bar').style.display = 'block'
-  $('workspace').style.display = 'grid'
+  $('bus_strip').style.display = 'none'
+  $('view_switch').style.display = 'flex'
   $('progress_track').style.display = 'block'
   $('progress_fill').style.width = '0%'
-  $('filter_row').style.display = 'flex'
   $('export_group').style.display = 'flex'
+  setActiveView('events')
 
   data = []
   cardRefs = []
@@ -1310,10 +1479,11 @@ async function start(demo) {
   applyFiltersAndSort()
 
   try {
+    // Stage 1: Visual scan only (skip_dispatch=1)
     for (const file of files) {
       if (stopRequested) break
       const name = file.webkitRelativePath || file.name
-      $('status_text').textContent = `${activeBatchPrefix}进行中：正在处理 ${data.length + 1} / ${files.length}（${name}）`
+      $('status_text').textContent = `${activeBatchPrefix}（阶段 1/2 视觉扫描）：${data.length + 1} / ${files.length}（${name}）`
       const fd = new FormData()
       fd.append('day', day)
       fd.append('csv', sheet)
@@ -1321,8 +1491,8 @@ async function start(demo) {
       fd.append('mode', demo ? 'demo' : 'live')
       fd.append('enhance', '1')
       fd.append('use_cache', useCache)
+      fd.append('skip_dispatch', '1')
       codes.forEach(c => fd.append('code', c))
-      batchBusyIds.forEach(id => fd.append('busy_id', id))
 
       abortController = new AbortController()
       let r
@@ -1339,20 +1509,23 @@ async function start(demo) {
         r = { file: name, error: String(e) }
       }
       data.push(r)
-      batchBusyIds = recomputeBusyIds()
       const ref = renderQueueItem(r, file, data.length - 1)
       $('progress_fill').style.width = `${Math.round((data.length / files.length) * 100)}%`
       applyFiltersAndSort()
-      if (!userPinnedSelection) {
-        const vis = getOrderedRefs(true)
-        const target = (sortMode === 'priority' && vis.length) ? vis[0] : ref
-        if (target !== selectedRef) selectRef(target, false)
-        else renderDetailPane()
-      }
-      updateStatusSummary(activeBatchPrefix, files.length, '进行中')
+      if (!selectedRef) selectRef(ref, false)
     }
-    activeBatchFinishedLabel = stopRequested ? '已停止' : '完成'
-    updateStatusSummary(activeBatchPrefix, files.length, activeBatchFinishedLabel)
+
+    // Stage 2: Batch bus arbitration (dedup, near-class merge, priority preemption) + multi-role Todo dispatch
+    if (data.length) {
+      $('status_text').textContent = `${activeBatchPrefix}（阶段 2/2 总线仲裁与多职责派单中…）`
+      activeBatchFinishedLabel = stopRequested ? '已停止' : '完成'
+      await runBatchBusArbitration(demo)
+    } else {
+      activeBatchFinishedLabel = '已停止'
+      updateStatusSummary(activeBatchPrefix, files.length, activeBatchFinishedLabel)
+    }
+  } catch (e) {
+    $('status_text').textContent = `总线仲裁失败：${String(e)}`
   } finally {
     abortController = null
     $('stop').style.display = 'none'
@@ -1370,13 +1543,13 @@ async function openHistory() {
   try {
     const rows = await (await fetch('/orders')).json()
     if (!rows.length) {
-      body.textContent = '暂无已归档的在线工单（模拟演示不会写入数据库）。'
+      body.textContent = '暂无已归档的在线工单。'
       return
     }
     const table = make('table', '', 'history-table')
     const thead = make('thead', '')
     const hr = make('tr', '')
-    for (const h of ['工单号', '日期', '文件名称', '风险项', '派遣人员', '派单 / 上级通知', '人工仲裁']) {
+    for (const h of ['工单号', '日期', '关联文件', '风险项', '负责职责', '派遣人员', '派单状态 / 部门通知']) {
       hr.append(make('th', h))
     }
     thead.append(hr)
@@ -1385,29 +1558,16 @@ async function openHistory() {
       const o = item.order || {}
       const r = o.risk || {}
       const p = o.person || {}
-      const arb = item.arbitration || null
       const tr = make('tr', '')
       const notify = (o.notify_departments || []).join('、')
-
-      let arbText = '—'
-      if (item.superseded) {
-        arbText = '已被人工重派替代'
-      } else if (arb) {
-        arbText = arb.status_label || arb.action
-        if (arb.action === 'override' && arb.assignee) arbText += ` → ${arb.assignee.name}`
-        if (arb.note) arbText += `（${arb.note}）`
-      } else if (item.rejected) {
-        arbText = '已驳回误报'
-      }
-
       tr.append(
         make('td', o.ticket || '', 'mono'),
         make('td', item.day || '', 'mono'),
         make('td', item.file || '', 'mono'),
         make('td', `${r.code || ''} ${r.name || ''}`),
+        make('td', o.role || '—'),
         make('td', p.name ? `${p.name}（${p.id}）` : '待人工处理'),
         make('td', `${o.dispatch_type || (o.is_emergency_fallback ? '应急兜底' : '专责派单')}${notify ? ' · 通知 ' + notify : ''}`),
-        make('td', arbText),
       )
       tbody.append(tr)
     }
@@ -1425,24 +1585,21 @@ function download(name, text) {
   a.click()
 }
 
-$('save').onclick = () => download('分析结果.json', JSON.stringify(data, null, 2))
+$('save').onclick = () => download('总线仲裁与派单结果.json', JSON.stringify({ batch: batchResult, items: data }, null, 2))
 $('table').onclick = () => {
-  const rows = [['文件', '模式', '日期', '风险编码', '风险等级', '风险名称', '画面证据', '派遣姓名', '员工编号', '今日值班', '应急兜底', '通知上级部门', '工单号', '说明', '人工仲裁状态', '仲裁后风险', '仲裁后人员', '仲裁说明']]
-  for (const r of data) {
-    const arb = r.human_arbitration || null
-    const arbStatus = arb ? arb.status_label : ''
-    const arbRisk = arb ? (arb.risk ? `${arb.risk.code} ${arb.risk.name}` : '无风险') : ''
-    const arbPerson = arb && arb.assignee ? `${arb.assignee.name}（${arb.assignee.id}）` : ''
-    const arbNote = arb ? (arb.note || '') : ''
-    for (const a of (r.agent2 && r.agent2.length) ? r.agent2 : [{}]) {
-      const t = a.risk || {}, p = a.person || {}
-      rows.push([
-        r.file, r.demo ? '模拟' : '在线', r.day, t.code, t.level, t.name, t.evidence,
-        p.name, p.id, a.duty_status ? '是' : (p.id ? '否' : ''), a.is_emergency_fallback ? '是' : '否',
-        (a.notify_departments || []).join('、'), a.ticket,
-        r.error || (!r.agent1 ? '分析失败' : (r.agent1.uncertain ? '请复核 ' : '') + (a.reason || '未检出')),
-        arbStatus, arbRisk, arbPerson, arbNote,
-      ])
+  const rows = [['工单号', '风险编码', '风险等级', '风险名称', '负责职责', '派遣姓名', '员工编号', '派单类型', '排队位次', '是否完成', '通知上级部门', '关联图像数', '关联图像', '依据说明']]
+  if (batchResult && batchResult.incidents) {
+    for (const inc of batchResult.incidents) {
+      for (const a of (inc.role_assignments || [])) {
+        const p = a.person || {}
+        const done = a.ticket && completedTickets.has(a.ticket) ? '是' : '否'
+        rows.push([
+          a.ticket || '', inc.code, inc.level, inc.name, a.role || '',
+          p.name || '', p.id || '', a.dispatch_type || '',
+          a.queue_pos || '', done, (a.notify_departments || []).join('、'),
+          (inc.source_files || []).length, (inc.source_files || []).join('、'), a.reason || '',
+        ])
+      }
     }
   }
   download('派单工单.csv', '\ufeff' + rows.map(row =>

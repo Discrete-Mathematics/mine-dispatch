@@ -1145,6 +1145,451 @@ def arbitrate_order():
     return jsonify(record)
 
 
+def bus_arbitrate_and_dispatch(
+    events: list[dict],
+    all_people: list[dict],
+    day_str: str,
+    demo: bool = False,
+) -> dict:
+    """Two-stage batch scheduler: bus dedup/merge/priority preemption -> multi-role Todo dispatch."""
+    bus_logs: list[dict] = []
+    uncertain_files: list[str] = []
+    raw_by_code: dict[str, list[dict]] = {}
+
+    for idx, ev in enumerate(events or []):
+        if not isinstance(ev, dict):
+            continue
+        fname = str(ev.get("file") or f"frame_{idx + 1}").strip()
+        agent1 = ev.get("agent1") if isinstance(ev.get("agent1"), dict) else None
+        error = ev.get("error")
+        human = ev.get("human_decision") if isinstance(ev.get("human_decision"), dict) else None
+
+        if human is not None:
+            h_code = str(human.get("risk_code") or "").strip()
+            h_note = str(human.get("note") or "").strip()
+            if not h_code:
+                continue
+            if h_code in RISKS:
+                info = RISKS[h_code]
+                raw_by_code.setdefault(h_code, []).append(
+                    {
+                        "code": h_code,
+                        "file": fname,
+                        "evidence": h_note or info["positive"],
+                        "bboxes": [],
+                        "confidence": "high",
+                        "scan_idx": idx,
+                        "from_human": True,
+                    }
+                )
+            continue
+
+        risks_list = (agent1.get("risks") if agent1 and isinstance(agent1.get("risks"), list) else [])
+        has_low_conf = any(
+            isinstance(r, dict) and r.get("confidence") == "low" for r in risks_list
+        )
+        if error or agent1 is None or agent1.get("uncertain") or has_low_conf:
+            uncertain_files.append(fname)
+            continue
+
+        for item in risks_list:
+            if not isinstance(item, dict):
+                continue
+            c = str(item.get("code") or "").strip()
+            if c not in RISKS:
+                continue
+            raw_by_code.setdefault(c, []).append(
+                {
+                    "code": c,
+                    "file": fname,
+                    "evidence": str(item.get("evidence") or RISKS[c]["positive"]).strip(),
+                    "bboxes": normalize_bboxes(item),
+                    "confidence": str(item.get("confidence") or "medium"),
+                    "scan_idx": idx,
+                    "from_human": False,
+                }
+            )
+
+    # Step B: near-class upgrade merges
+    if "R01" in raw_by_code and "R02" in raw_by_code:
+        merged = raw_by_code.pop("R01") + raw_by_code["R02"]
+        raw_by_code["R02"] = merged
+        n_files = len(_unique_nonempty([e["file"] for e in merged]))
+        bus_logs.append(
+            {
+                "type": "merge_upgrade",
+                "result_code": "R02",
+                "message": f"近类合并：同批检出 R01 与 R02，已合并升级为高风险 R02（共 {n_files} 张图）",
+            }
+        )
+
+    if ("R05" in raw_by_code and ("R03" in raw_by_code or "R04" in raw_by_code)) or (
+        "R03" in raw_by_code and "R04" in raw_by_code
+    ):
+        merged = []
+        for k in ("R03", "R04", "R05"):
+            if k in raw_by_code:
+                merged.extend(raw_by_code.pop(k))
+        raw_by_code["R05"] = merged
+        n_files = len(_unique_nonempty([e["file"] for e in merged]))
+        bus_logs.append(
+            {
+                "type": "merge_upgrade",
+                "result_code": "R05",
+                "message": f"近类合并：护帮板一般异常与 90° 异常合并升级为高风险 R05（共 {n_files} 张图）",
+            }
+        )
+
+    # Same-class deduplication
+    incidents: list[dict] = []
+    for code, entries in raw_by_code.items():
+        info = RISKS[code]
+        files = _unique_nonempty([e["file"] for e in entries])
+        first_idx = min(e["scan_idx"] for e in entries)
+        if len(files) > 1:
+            bus_logs.append(
+                {
+                    "type": "dedup",
+                    "code": code,
+                    "files": files,
+                    "message": (
+                        f"同类去重：{code} {info['name']} 在 {len(files)} 张图中重复出现，"
+                        f"合并为 1 条主工单，拦截 {len(files) - 1} 次重复派单"
+                    ),
+                }
+            )
+        ev_parts = _unique_nonempty([e["evidence"] for e in entries])
+        all_boxes = []
+        for e in entries:
+            for b in e.get("bboxes") or []:
+                all_boxes.append(b)
+        incidents.append(
+            {
+                "code": code,
+                "name": info["name"],
+                "level": info["level"],
+                "category": info["category"],
+                "required_roles": list(info["roles"]),
+                "source_files": files,
+                "first_scan_idx": first_idx,
+                "evidence": "；".join(ev_parts[:3]),
+                "bboxes": all_boxes,
+                "from_human": any(e.get("from_human") for e in entries),
+                "role_assignments": [],
+                "notify_departments": [],
+            }
+        )
+
+    # Step C: global priority preemption (High > Mid, more evidence frames, earlier scan)
+    scan_order = sorted(incidents, key=lambda x: x["first_scan_idx"])
+    incidents.sort(
+        key=lambda x: (
+            0 if "高" in x["level"] else 1,
+            -len(x["source_files"]),
+            x["first_scan_idx"],
+        )
+    )
+    if scan_order and incidents:
+        scan_codes = [x["code"] for x in scan_order]
+        prio_codes = [x["code"] for x in incidents]
+        if scan_codes != prio_codes:
+            for pos, inc in enumerate(incidents):
+                if "高" not in inc["level"]:
+                    continue
+                jumped = [
+                    other["code"]
+                    for other in scan_order
+                    if "高" not in other["level"]
+                    and other["first_scan_idx"] < inc["first_scan_idx"]
+                ]
+                if jumped:
+                    bus_logs.append(
+                        {
+                            "type": "priority_preempt",
+                            "code": inc["code"],
+                            "preempted": jumped,
+                            "message": (
+                                f"优先级抢占：高风险 {inc['code']} {inc['name']} "
+                                f"优先于先扫的中风险 {'/'.join(jumped)} 派单"
+                            ),
+                        }
+                    )
+
+    # Step D: multi-role full assignment + least-loaded Todo queueing
+    on_duty = [p for p in all_people if p.get("duty")]
+    off_duty = [p for p in all_people if not p.get("duty")]
+    emergency_on_duty = [p for p in on_duty if is_emergency(p)]
+    roster_order = {p["id"]: i for i, p in enumerate(all_people)}
+
+    person_todos: dict[str, list[dict]] = {p["id"]: [] for p in on_duty}
+    dept_notify_map: dict[str, dict] = {}
+    a2_calls = 0
+    a2_valid = 0
+    seq = 0
+
+    def _pick_least_loaded(cands: list[dict], exclude_ids: set[str]) -> dict | None:
+        if not cands:
+            return None
+        pool = [p for p in cands if p["id"] not in exclude_ids] or cands
+        return min(pool, key=lambda p: (len(person_todos[p["id"]]), roster_order.get(p["id"], 999)))
+
+    def _choose_with_agent2(risk_obj: dict, candidates: list[dict], role: str, is_em: bool, notify_depts: list[str]):
+        nonlocal a2_calls, a2_valid
+        if demo or len(candidates) <= 1:
+            return candidates[0] if candidates else None, None, []
+        valid_ids = {p["id"] for p in candidates}
+        payload = {
+            "risk": risk_obj,
+            "required_roles": [role],
+            "absent_roles": [role] if is_em else [],
+            "notify_departments": notify_depts,
+            "is_emergency_fallback": is_em,
+            "candidates": [
+                {k: p.get(k, "") for k in ("id", "job", "dept", "parent", "duty")}
+                for p in candidates
+            ],
+        }
+
+        def valid_dispatch(x):
+            return (
+                isinstance(x.get("id"), str)
+                and isinstance(x.get("reason"), str)
+                and bool(x["reason"].strip())
+                and (x["id"] in valid_ids or x["id"] == "")
+            )
+
+        raw, logs = infer(
+            DISPATCH_PROMPT + json.dumps(payload, ensure_ascii=False),
+            valid_dispatch,
+            agent_role="dispatch",
+        )
+        a2_calls += len(logs)
+        if raw is not None:
+            a2_valid += 1
+        pick = next((p for p in candidates if raw and p["id"] == raw.get("id")), None)
+        return (pick or candidates[0]), raw, logs
+
+    for inc in incidents:
+        code = inc["code"]
+        info = RISKS[code]
+        incident_assigned_ids: set[str] = set()
+        inc_notifies: list[str] = []
+
+        for role in inc["required_roles"]:
+            seq += 1
+            on_matches = [p for p in on_duty if matches_role(p, role)]
+            off_matches = [p for p in off_duty if matches_role(p, role)]
+            raw_model = None
+            raw_logs: list[str] = []
+            notified: list[str] = []
+            is_em = False
+            is_queued = False
+
+            if on_matches:
+                idle_spec = [
+                    p
+                    for p in on_matches
+                    if len(person_todos[p["id"]]) == 0 and p["id"] not in incident_assigned_ids
+                ]
+                if idle_spec:
+                    risk_brief = {"code": code, "name": info["name"], "level": info["level"], "role": role}
+                    pick, raw_model, raw_logs = _choose_with_agent2(risk_brief, idle_spec, role, False, [])
+                    dispatch_type = "专责派单"
+                    reason = f"职责「{role}」在班空闲，直接指派 {pick['name']}（{pick['id']}）"
+                else:
+                    busy_parents = _unique_nonempty([p.get("parent", "") for p in on_matches])
+                    notified = busy_parents
+                    idle_em = [
+                        p
+                        for p in emergency_on_duty
+                        if len(person_todos[p["id"]]) == 0 and p["id"] not in incident_assigned_ids
+                    ]
+                    if idle_em:
+                        risk_brief = {"code": code, "name": info["name"], "level": info["level"], "role": role}
+                        pick, raw_model, raw_logs = _choose_with_agent2(risk_brief, idle_em, role, True, notified)
+                        dispatch_type = "专责满载·应急分流"
+                        is_em = True
+                        dept_txt = f"，同步通知 {'、'.join(notified)}" if notified else ""
+                        reason = f"职责「{role}」在班人员均有待办，转空闲应急 {pick['name']}（{pick['id']}）分流{dept_txt}"
+                    else:
+                        pick = _pick_least_loaded(on_matches, incident_assigned_ids)
+                        dispatch_type = "人手满载·排队处理"
+                        is_queued = True
+                        dept_txt = f"，同步通知 {'、'.join(notified)}" if notified else ""
+                        reason = (
+                            f"职责「{role}」在班与应急人员均已有待办，"
+                            f"按最小负载排入 {pick['name']}（{pick['id']}）Todo 队列{dept_txt}"
+                        )
+            else:
+                notified = _unique_nonempty([p.get("parent", "") for p in off_matches])
+                if emergency_on_duty:
+                    pick = _pick_least_loaded(emergency_on_duty, incident_assigned_ids)
+                    was_busy = len(person_todos[pick["id"]]) > 0
+                    dispatch_type = "缺岗·应急排队" if was_busy else "缺岗·应急兜底"
+                    is_em = True
+                    is_queued = was_busy
+                    dept_txt = f"并通知上级部门 {'、'.join(notified)}" if notified else ""
+                    queue_txt = "（排入 Todo 队列）" if was_busy else ""
+                    reason = f"职责「{role}」今日全员缺岗，由应急值班 {pick['name']}（{pick['id']}）顶岗{queue_txt}{dept_txt}"
+                else:
+                    pick = None
+                    dispatch_type = "转人工处理"
+                    dept_txt = f"，已通知上级部门 {'、'.join(notified)}" if notified else ""
+                    reason = f"职责「{role}」缺岗且无在班应急人员，转人工处理{dept_txt}"
+
+            for d in notified:
+                if d not in inc_notifies:
+                    inc_notifies.append(d)
+                entry = dept_notify_map.setdefault(
+                    d,
+                    {"department": d, "codes": [], "files": [], "reasons": []},
+                )
+                if code not in entry["codes"]:
+                    entry["codes"].append(code)
+                for fn in inc["source_files"]:
+                    if fn not in entry["files"]:
+                        entry["files"].append(fn)
+                short_r = f"{code} {role}（{dispatch_type}）"
+                if short_r not in entry["reasons"]:
+                    entry["reasons"].append(short_r)
+
+            ticket = uuid.uuid4().hex[:12] if pick else None
+            assignment = {
+                "seq": seq,
+                "ticket": ticket,
+                "code": code,
+                "name": info["name"],
+                "level": info["level"],
+                "role": role,
+                "required_roles": list(inc["required_roles"]),
+                "dispatch_type": dispatch_type,
+                "is_emergency_fallback": is_em,
+                "is_queued": is_queued,
+                "queue_pos": 1,
+                "status": "queued" if is_queued else "in_progress",
+                "person": (
+                    {k: pick.get(k, "") for k in ("id", "name", "job", "dept", "parent", "duty")}
+                    if pick
+                    else None
+                ),
+                "duty_status": bool(pick["duty"]) if pick else False,
+                "notify_departments": notified,
+                "source_files": list(inc["source_files"]),
+                "evidence": inc["evidence"],
+                "reason": reason,
+                "model": raw_model,
+                "attempts": raw_logs,
+                "risk": {
+                    "code": code,
+                    "name": info["name"],
+                    "level": info["level"],
+                    "category": info["category"],
+                    "evidence": inc["evidence"],
+                    "bboxes": list(inc["bboxes"]),
+                    "required_roles": list(inc["required_roles"]),
+                },
+            }
+            inc["role_assignments"].append(assignment)
+            if pick:
+                incident_assigned_ids.add(pick["id"])
+                person_todos[pick["id"]].append(assignment)
+
+        inc["notify_departments"] = inc_notifies
+
+    # Re-sort every person's Todo queue so high-risk items jump ahead of mid-risk items
+    busy_staff: list[dict] = []
+    idle_staff: list[dict] = []
+    for p in on_duty:
+        todos = person_todos[p["id"]]
+        todos.sort(key=lambda t: (0 if "高" in t["level"] else 1, t["seq"]))
+        for pos, t in enumerate(todos, start=1):
+            t["queue_pos"] = pos
+            t["status"] = "in_progress" if pos == 1 else "queued"
+            t["is_queued"] = pos > 1
+        meta = {k: p.get(k, "") for k in ("id", "name", "job", "dept", "parent", "duty")}
+        if todos:
+            busy_staff.append({**meta, "todos": todos})
+        else:
+            idle_staff.append(meta)
+
+    busy_staff.sort(
+        key=lambda s: (
+            0 if any("高" in t["level"] for t in s["todos"]) else 1,
+            -len(s["todos"]),
+            roster_order.get(s["id"], 999),
+        )
+    )
+    off_duty_staff = [
+        {k: p.get(k, "") for k in ("id", "name", "job", "dept", "parent", "duty")}
+        for p in off_duty
+    ]
+    dept_notifications = sorted(dept_notify_map.values(), key=lambda x: x["department"])
+
+    return {
+        "day": day_str,
+        "demo": demo,
+        "bus_logs": bus_logs,
+        "incidents": incidents,
+        "uncertain_files": uncertain_files,
+        "staff_overview": {
+            "busy_staff": busy_staff,
+            "idle_staff": idle_staff,
+            "off_duty_staff": off_duty_staff,
+        },
+        "dept_notifications": dept_notifications,
+        "agent2_stats": {
+            "valid_calls": a2_valid,
+            "total_calls": a2_calls,
+            "total_todos": sum(len(s["todos"]) for s in busy_staff),
+            "queued_todos": sum(1 for s in busy_staff for t in s["todos"] if t["is_queued"]),
+        },
+    }
+
+
+@app.post("/batch/arbitrate")
+def batch_arbitrate():
+    if request.headers.get("X-Mine") != "1":
+        return "请求无效", 403
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return "请求体必须为 JSON 对象", 400
+
+    demo = bool(payload.get("demo"))
+    day_str = (payload.get("day") or "").strip() or date.today().isoformat()
+    events = payload.get("events") if isinstance(payload.get("events"), list) else []
+
+    staff_people = _normalize_staff_list(payload.get("staff"))
+    if not staff_people:
+        staff_people = load_roster_snapshot(day_str)
+    if not staff_people:
+        return "缺少当日值班表数据，无法执行总线仲裁与派单", 400
+
+    result = bus_arbitrate_and_dispatch(events, staff_people, day_str, demo=demo)
+
+    if not demo:
+        with closing(db()) as con, con:
+            for inc in result["incidents"]:
+                for assignment in inc["role_assignments"]:
+                    ticket = assignment.get("ticket")
+                    if ticket:
+                        con.execute(
+                            "INSERT OR REPLACE INTO orders VALUES (?, ?)",
+                            (
+                                ticket,
+                                json.dumps(
+                                    {
+                                        "file": "、".join(inc["source_files"]),
+                                        "day": day_str,
+                                        "order": assignment,
+                                    },
+                                    ensure_ascii=False,
+                                ),
+                            ),
+                        )
+
+    return jsonify(result)
+
+
 @app.post("/scan")
 def scan():
     if request.headers.get("X-Mine") != "1":
@@ -1161,6 +1606,7 @@ def scan():
 
     enhance = f.get("enhance", "1") != "0"
     use_cache = f.get("use_cache", "1") != "0"
+    skip_dispatch = f.get("skip_dispatch") == "1"
 
     try:
         all_people = roster_for_day(request.files["csv"].read(), parse_date(f["day"]))
@@ -1277,7 +1723,7 @@ def scan():
 
     orders = []
     local_busy = set(f.getlist("busy_id"))
-    if vision and not vision.get("uncertain"):
+    if vision and not vision.get("uncertain") and not skip_dispatch:
         for item in vision["risks"]:
             c = item["code"]
             info = RISKS[c]

@@ -58,6 +58,6 @@
 
 | 检查项 | 结果 | 覆盖重点 |
 | --- | --- | --- |
-| `python -m unittest -v test_app.py` | **`Ran 16 tests — OK`** | 官方配置、值班表解析与快照、真实值班表应急兜底、`R08` 部门匹配、`<think>` 与重试、互斥/场景一致性仲裁、缓存命中与绕过、CLAHE 与空白帧门控、两阶段路由、4 级满载升级与召回、人工仲裁闭环、`bboxes` 归一化与存疑暂缓派单 |
+| `python -m unittest -v test_app.py` | **`Ran 17 tests — OK`** | 官方配置、值班表解析与快照、真实值班表应急兜底、`R08` 部门匹配、`<think>` 与重试、互斥/场景一致性仲裁、缓存命中与绕过、CLAHE 与空白帧门控、两阶段路由、4 级满载升级与召回、人工仲裁闭环、`bboxes` 归一化、存疑暂缓派单、总线去重/近类合并/优先级抢占、多职责协同与 Todo 排队 |
 | `python check_cases.py` | **`28 passed`** | 8 项官方风险 × 3 场景 + 真实值班表结构与满载升级场景（已更新 `docs/cases.json`） |
 | `node --check web/main.js` | **exit `0`** | 前端脚本语法校验通过 |

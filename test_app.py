@@ -600,6 +600,112 @@ class TestMineDispatch(unittest.TestCase):
         self.assertTrue(len(u_res.json["agent1"]["risks"][0]["bboxes"]) >= 1)
         self.assertEqual(u_res.json["agent2"], [])
 
+    def test_17_bus_arbitration_multirole_and_todo_queue(self):
+        # Build full 12-person roster matching official 值班表.csv structure
+        full_csv = (
+            ",".join(app.FIELDS)
+            + "\n2026/12/20,EMP001,张伟,安全管理,一采区安全组,安全监察部,是"
+            + "\n2026/12/20,EMP002,王芳,安全管理,二采区安全组,安全监察部,否"
+            + "\n2026/12/20,EMP003,陈建国,安全管理,综采安全组,安全监察部,是"
+            + "\n2026/12/20,EMP004,李强,机电维修,综采机电一队,机电运输部,是"
+            + "\n2026/12/20,EMP005,刘洋,机电维修,综采机电二队,机电运输部,否"
+            + "\n2026/12/20,EMP006,黄浩,机电维修,皮带运输检修班,机电运输部,是"
+            + "\n2026/12/20,EMP007,陈杰,支护维护,支架维修一班,生产技术部,是"
+            + "\n2026/12/20,EMP008,吴军,支护维护,支架维修二班,生产技术部,否"
+            + "\n2026/12/20,EMP009,杨磊,一线人员,一班班组长,生产部,否"
+            + "\n2026/12/20,EMP010,周敏,一线人员,二班班组长,生产部,否"
+            + "\n2026/12/20,EMP011,赵刚,应急值班,全矿区应急组,调度指挥中心,是"
+            + "\n2026/12/20,EMP012,孙涛,应急值班,矿井救援备勤组,调度指挥中心,是"
+        ).encode("utf-8")
+        people = app.roster_for_day(full_csv, date(2026, 12, 20))
+
+        # 1) Dedup (2x R03) + Near-class upgrade (R01+R02 -> R02) + Priority preemption (R06 before R08) + uncertain held back
+        events = [
+            {"file": "f1_r06.jpg", "agent1": {"uncertain": False, "risks": [{"code": "R06", "evidence": "倚靠", "confidence": "high"}]}},
+            {"file": "f2_r03a.jpg", "agent1": {"uncertain": False, "risks": [{"code": "R03", "evidence": "歪斜A", "confidence": "high"}]}},
+            {"file": "f3_r03b.jpg", "agent1": {"uncertain": False, "risks": [{"code": "R03", "evidence": "歪斜B", "confidence": "high"}]}},
+            {"file": "f4_r01.jpg", "agent1": {"uncertain": False, "risks": [{"code": "R01", "evidence": "2块", "confidence": "high"}]}},
+            {"file": "f5_r02.jpg", "agent1": {"uncertain": False, "risks": [{"code": "R02", "evidence": "3块", "confidence": "high"}]}},
+            {"file": "f6_r08.jpg", "agent1": {"uncertain": False, "risks": [{"code": "R08", "evidence": "摔倒", "confidence": "high"}]}},
+            {"file": "f7_unc.jpg", "agent1": {"uncertain": True, "risks": [{"code": "R07", "evidence": "疑似翻越", "confidence": "low"}]}},
+        ]
+        res = self.client.post(
+            "/batch/arbitrate",
+            headers={"X-Mine": "1"},
+            json={"day": "2026-12-20", "demo": True, "events": events, "staff": people},
+        )
+        self.assertEqual(res.status_code, 200)
+        body = res.json
+        log_types = {l["type"] for l in body["bus_logs"]}
+        self.assertIn("merge_upgrade", log_types)
+        self.assertIn("dedup", log_types)
+        self.assertIn("priority_preempt", log_types)
+        self.assertEqual(body["uncertain_files"], ["f7_unc.jpg"])
+
+        # High-risk R02 & R08 must precede mid-risk R03 & R06
+        inc_codes = [i["code"] for i in body["incidents"]]
+        self.assertEqual(inc_codes[:2], ["R02", "R08"])
+        self.assertEqual(set(inc_codes[2:]), {"R03", "R06"})
+
+        # R02 has 3 required roles (一线人员, 机电维修, 安全管理) -> all 3 dispatched; 生产部 notified
+        inc_r02 = next(i for i in body["incidents"] if i["code"] == "R02")
+        self.assertEqual(len(inc_r02["role_assignments"]), 3)
+        self.assertEqual(set(a["role"] for a in inc_r02["role_assignments"]), {"一线人员", "机电维修", "安全管理"})
+        self.assertIn("生产部", inc_r02["notify_departments"])
+
+        # R03 merged 2 images into 1 incident with 1 role assignment
+        inc_r03 = next(i for i in body["incidents"] if i["code"] == "R03")
+        self.assertEqual(len(inc_r03["source_files"]), 2)
+        self.assertEqual(len(inc_r03["role_assignments"]), 1)
+
+        # Staff overview has 3 buckets & demo=True does not write orders SQLite
+        ov = body["staff_overview"]
+        self.assertEqual(
+            len(ov["busy_staff"]) + len(ov["idle_staff"]) + len(ov["off_duty_staff"]),
+            12,
+        )
+        self.assertEqual(self.client.get("/orders").json, [])
+
+        # 2) R03 + R04 merge upgrade -> R05 (2 roles: 支护维护, 安全管理) with NO dept notification when both idle
+        r_gp = self.client.post(
+            "/batch/arbitrate",
+            headers={"X-Mine": "1"},
+            json={
+                "day": "2026-12-20",
+                "demo": True,
+                "events": [
+                    {"file": "gp1.jpg", "agent1": {"uncertain": False, "risks": [{"code": "R03", "evidence": "一般"}]}},
+                    {"file": "gp2.jpg", "agent1": {"uncertain": False, "risks": [{"code": "R04", "evidence": "90度"}]}},
+                ],
+                "staff": people,
+            },
+        ).json
+        self.assertEqual([i["code"] for i in r_gp["incidents"]], ["R05"])
+        self.assertEqual(len(r_gp["incidents"][0]["role_assignments"]), 2)
+        self.assertEqual(r_gp["dept_notifications"], [])
+
+        # 3) Exhaustion Todo queueing: 3x R06 + 1x R07 with only 2 安全管理 + 2 应急 -> must queue onto least-loaded & notify 安全监察部
+        r_q = self.client.post(
+            "/batch/arbitrate",
+            headers={"X-Mine": "1"},
+            json={
+                "day": "2026-12-20",
+                "demo": True,
+                "events": [
+                    {"file": "b1.jpg", "agent1": {"uncertain": False, "risks": [{"code": "R06", "evidence": "1"}]}},
+                    {"file": "b2.jpg", "agent1": {"uncertain": False, "risks": [{"code": "R07", "evidence": "2"}]}},
+                    {"file": "b3.jpg", "agent1": {"uncertain": False, "risks": [{"code": "R02", "evidence": "3"}]}},
+                    {"file": "b4.jpg", "agent1": {"uncertain": False, "risks": [{"code": "R08", "evidence": "4"}]}},
+                    {"file": "b5.jpg", "agent1": {"uncertain": False, "risks": [{"code": "R05", "evidence": "5"}]}},
+                ],
+                "staff": people,
+            },
+        ).json
+        self.assertGreaterEqual(r_q["agent2_stats"]["queued_todos"], 1)
+        depts = {d["department"] for d in r_q["dept_notifications"]}
+        self.assertIn("生产部", depts)
+        self.assertIn("安全监察部", depts)
+
 
 if __name__ == "__main__":
     unittest.main()
