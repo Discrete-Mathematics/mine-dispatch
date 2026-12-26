@@ -51,13 +51,13 @@ if __name__ == "__main__":
             assert expected_fb == actual_fb, f"{code} {scenario}: fallback {actual_fb} != {expected_fb}"
             assert expected_notify == actual_notify, f"{code} {scenario}: notify {actual_notify} != {expected_notify}"
 
-    # 2 explicit TA-scenario cases matching real 值班表.csv structure
-    ta_csv_path = Path(
+    # 2 full-roster escalation scenarios matching real 值班表.csv structure
+    roster_csv_path = Path(
         os.getenv("MINE_ROSTER_CSV")
         or (Path(__file__).resolve().parent.parent / "mine" / "值班表.csv")
     )
-    if ta_csv_path.is_file():
-        all_people = roster_for_day(ta_csv_path.read_bytes(), date(2026, 12, 20))
+    if roster_csv_path.is_file():
+        all_people = roster_for_day(roster_csv_path.read_bytes(), date(2026, 12, 20))
     else:
         all_people = [
             staff("EMP001", "安全管理", True, "一采区安全组", "安全监察部"),
@@ -68,41 +68,41 @@ if __name__ == "__main__":
             staff("EMP012", "应急值班", True, "矿井救援备勤组", "调度指挥中心"),
         ]
 
-    # Case 25: TA scenario - 一线人员 all off-duty (no 机电维修 override) -> 生产部 + EMP011 赵刚
-    order_ta1 = route(
+    # Case 25: 一线人员 all off-duty -> 生产部 + EMP011 赵刚
+    order_absent = route(
         dict(code="R06", name="矿工倚靠（按一线人员处理）", required_roles=["一线人员"]),
         all_people,
         demo=True,
     )
     records.append(
         dict(
-            code="R06-TA",
-            scenario="助教场景-一线人员全休班转应急并通知生产部",
+            code="R06-ABSENT",
+            scenario="全员值班表-一线人员全休班转应急并通知生产部",
             expected="EMP011",
-            actual=(order_ta1["person"] or {}).get("id"),
-            is_emergency_fallback=order_ta1["is_emergency_fallback"],
-            notify_departments=order_ta1["notify_departments"],
+            actual=(order_absent["person"] or {}).get("id"),
+            is_emergency_fallback=order_absent["is_emergency_fallback"],
+            notify_departments=order_absent["notify_departments"],
         )
     )
-    assert order_ta1["person"]["id"] == "EMP011"
-    assert order_ta1["is_emergency_fallback"] is True
-    assert order_ta1["notify_departments"] == ["生产部"]
+    assert order_absent["person"]["id"] == "EMP011"
+    assert order_absent["is_emergency_fallback"] is True
+    assert order_absent["notify_departments"] == ["生产部"]
 
     # Case 26: R08 tumble - 安全管理 on-duty, 班组长 (matched via 所属部门) off-duty -> 派给 EMP001 并通知 生产部
-    order_ta2 = route(dict(code="R08"), all_people, demo=True)
+    order_partial = route(dict(code="R08"), all_people, demo=True)
     records.append(
         dict(
-            code="R08-TA",
-            scenario="助教表结构-R08安全管理在岗但班组长缺岗并通知生产部",
+            code="R08-PARTIAL",
+            scenario="全员值班表-安全管理在岗且班组长缺岗通知生产部",
             expected="EMP001",
-            actual=(order_ta2["person"] or {}).get("id"),
-            is_emergency_fallback=order_ta2["is_emergency_fallback"],
-            notify_departments=order_ta2["notify_departments"],
+            actual=(order_partial["person"] or {}).get("id"),
+            is_emergency_fallback=order_partial["is_emergency_fallback"],
+            notify_departments=order_partial["notify_departments"],
         )
     )
-    assert order_ta2["person"]["id"] == "EMP001"
-    assert order_ta2["is_emergency_fallback"] is False
-    assert order_ta2["notify_departments"] == ["生产部"]
+    assert order_partial["person"]["id"] == "EMP001"
+    assert order_partial["is_emergency_fallback"] is False
+    assert order_partial["notify_departments"] == ["生产部"]
 
     # Case 27: R03 specialist busy -> free emergency fallback + notify 生产技术部
     order_busy1 = route(dict(code="R03"), all_people, demo=True, busy_ids={"EMP007"})

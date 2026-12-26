@@ -110,7 +110,7 @@ class TestMineDispatch(unittest.TestCase):
         self.assertIn("班组长", s["absent_roles"])
         self.assertIn("生产部", s["notify_departments"])
 
-    def test_03_absent_role_emergency_fallback_ta_scenario(self):
+    def test_03_absent_role_emergency_fallback(self):
         all_people = app.roster_for_day(self.sample_csv.encode("utf-8"), date(2026, 12, 20))
         order = app.route(
             {"code": "R06", "name": "矿工倚靠（按一线人员处理）", "required_roles": ["一线人员"]},
@@ -323,12 +323,12 @@ class TestMineDispatch(unittest.TestCase):
             self.assertEqual(res.json["agent2"], [])
             mock_ask.assert_called_once()
 
-    def test_13_static_ui_and_ta_fallback_demo(self):
+    def test_13_static_ui_and_fallback_demo(self):
         for route_path in ("/", "/style.css", "/main.js", "/data.html"):
             r = self.client.get(route_path)
             self.assertEqual(r.status_code, 200, f"{route_path} returned {r.status_code}")
 
-        res = self._scan(mode="demo", codes=tuple(app.RISKS.keys()), filename="TA_FALLBACK.png")
+        res = self._scan(mode="demo", codes=tuple(app.RISKS.keys()), filename="FALLBACK.png")
         self.assertEqual(res.status_code, 200)
         orders = res.json["agent2"]
         self.assertEqual(len(orders), 1)
@@ -479,7 +479,7 @@ class TestMineDispatch(unittest.TestCase):
                 },
             )
         self.assertEqual(r_ov.status_code, 200)
-        self.assertEqual(r_ov.json["status_label"], "人工判定有问题 · Agent 2 已派单")
+        self.assertEqual(r_ov.json["status_label"], "人工判定有问题 · 已自动派单")
         ord_ov = r_ov.json["dispatch_order"]
         self.assertEqual(ord_ov["person"]["id"], "EMP011")
         self.assertEqual(ord_ov["dispatch_type"], "专责满载·应急兜底")
@@ -524,7 +524,7 @@ class TestMineDispatch(unittest.TestCase):
             },
         )
         self.assertEqual(r_ov_clear.status_code, 200)
-        self.assertEqual(r_ov_clear.json["status_label"], "人工判定没问题（无隐患）")
+        self.assertEqual(r_ov_clear.json["status_label"], "人工判定没问题")
         self.assertIsNone(r_ov_clear.json["dispatch_order"])
 
         orders = {o["order"]["ticket"]: o for o in self.client.get("/orders").json}
@@ -581,8 +581,8 @@ class TestMineDispatch(unittest.TestCase):
         self.assertEqual([r["code"] for r in out["risks"]], ["R05"])
         self.assertEqual(out["risks"][0]["bboxes"], [[100, 50, 300, 200], [500, 40, 700, 320]])
 
-        # 6) demo scan returns non-empty normalized 0..1000 bboxes for TA_FALLBACK and R08
-        for fname in ("TA_FALLBACK_000000000006.jpg", "R08_000000000007.jpg"):
+        # 6) demo scan returns non-empty normalized 0..1000 bboxes for FALLBACK and R08
+        for fname in ("FALLBACK_000000000006.jpg", "R08_000000000007.jpg"):
             res = self._scan(mode="demo", codes=tuple(app.RISKS.keys()), filename=fname)
             self.assertEqual(res.status_code, 200)
             a1_boxes = res.json["agent1"]["risks"][0]["bboxes"]

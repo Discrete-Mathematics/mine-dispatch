@@ -217,7 +217,7 @@ def run_emergency_suite(all_people: list[dict]) -> dict:
     """Run 4 live Agent 2 absent-role / emergency fallback scenarios against official roster."""
     cases = [
         {
-            "name": "TA场景-一线人员全休班",
+            "name": "R06-一线人员全休班",
             "risk": {"code": "R06", "name": "矿工倚靠（按一线人员处理）", "required_roles": ["一线人员"]},
             "people": all_people,
             "expect_emergency": True,

@@ -413,9 +413,9 @@ function applyFiltersAndSort() {
   const labels = {
     all: '全部',
     pending_arb: '存疑待仲裁',
-    hit: '仅看有隐患',
-    fallback: '应急与满载告警',
-    clean: '正常无隐患',
+    hit: '有隐患',
+    fallback: '应急/满载',
+    clean: '正常',
   }
   document.querySelectorAll('#filter_tabs .filter-btn').forEach(btn => {
     const k = btn.dataset.filter
@@ -492,7 +492,7 @@ function getQueueBadgeAndSummary(r, flags) {
       tagText: '存疑',
       tagCls: 'mid',
       title: displayRisk ? `疑似 ${displayRisk.code} ${shortRiskName}` : (r.error ? '分析失败' : '需人工判定'),
-      meta: '待人工判定（有问题 / 没问题）',
+      meta: '待人工判定',
     }
   }
   if (arb && arb.action === 'override' && primary) {
@@ -735,12 +735,12 @@ function buildOutcomeNodes(r, container) {
   } else if (r.agent1.uncertain && !isOverridden) {
     const head = make('div', '', 'res-head')
     head.append(make('span', '存疑 · 待人工判定', 'level-tag mid'))
-    container.append(head, make('div', r.agent1.summary || '画面光线或遮挡严重，AI 无法确定，请对照上方双图判定有问题还是没问题。', 'plain-msg'))
+    container.append(head, make('div', r.agent1.summary || '画面存在遮挡或光照异常，无法自动确定，请人工判定。', 'plain-msg'))
     if (Array.isArray(r.agent1.risks) && r.agent1.risks.length) {
       for (const item of r.agent1.risks) {
         const meta = risksMeta[item.code] || {}
         const rName = item.name || meta.name || ''
-        const clue = make('div', `AI 疑似：${item.code} ${rName}${item.evidence ? ' — ' + item.evidence : ''}（暂未派单，请对照上方双图判定）`, 'notify-line')
+        const clue = make('div', `疑似：${item.code} ${rName}${item.evidence ? ' — ' + item.evidence : ''}（待人工判定后派单）`, 'notify-line')
         container.append(clue)
       }
     }
@@ -992,7 +992,7 @@ function renderDetailPane() {
     const aiHead = make('div', '', 'compare-head')
     aiHead.append(
       make('span', 'AI 标注图'),
-      make('span', aiBoxes.length ? `${aiBoxes.length} 处标记 · 点击全屏` : '无坐标框 · 点击全屏', 'compare-sub'),
+      make('span', aiBoxes.length ? `${aiBoxes.length} 处标记` : '无定位框', 'compare-sub'),
     )
     const aiFrame = make('div', '', 'compare-frame')
     const aiCanvas = make('canvas', '', `compare-canvas${detailBoost ? ' boost' : ''}`)
@@ -1000,7 +1000,7 @@ function renderDetailPane() {
       aiCanvas,
       ref.thumbUrl,
       aiBoxes,
-      hasAiHit ? '模型未返回坐标框，请结合右侧原图与文字证据核验' : 'AI 未标记风险区域',
+      hasAiHit ? '无坐标框，请结合文字依据核验' : '未标记风险区域',
     )
     aiFrame.append(aiCanvas)
     aiFig.append(aiHead, aiFrame)
@@ -1010,10 +1010,7 @@ function renderDetailPane() {
 
   const origFig = make('figure', '', 'compare-box')
   const origHead = make('div', '', 'compare-head')
-  origHead.append(
-    make('span', showDual ? '原始事件图' : '监控图像'),
-    make('span', showDual ? '无框对照 · 点击全屏' : '点击全屏', 'compare-sub'),
-  )
+  origHead.append(make('span', showDual ? '原始事件图' : '监控图像'))
   const origFrame = make('div', '', 'compare-frame')
   const origImg = Object.assign(make('img', '', `compare-img${detailBoost ? ' boost' : ''}`), {
     src: ref.thumbUrl,
@@ -1032,15 +1029,13 @@ function renderDetailPane() {
   if (arb) {
     const sumCls = arb.action === 'confirm' ? 'ok' : (isClearedByArb ? 'muted' : '')
     secOut.append(make('div', buildArbSummaryText(arb), `arb-summary ${sumCls}`))
-  } else if (!flags.canArbitrate) {
-    secOut.append(make('div', 'AI 判定明确，已由 Agent 2 自动处理，无需人工仲裁。', 'arb-summary ok'))
   }
   pane.append(secOut)
 
-  // 4. Human Arbitration — STRICTLY Uncertain-Only, Binary: 有问题(选风险→Agent 2派单) vs 没问题(无隐患)
+  // 4. Human Arbitration — Strictly Uncertain-Only
   if (flags.canArbitrate) {
     const secArb = make('div', '', 'detail-section')
-    secArb.append(make('h4', '存疑人工仲裁', 'detail-section-title'))
+    secArb.append(make('h4', '人工仲裁', 'detail-section-title'))
 
     const row = make('div', '', 'arb-row')
     const statusWrap = make('div', '', 'arb-status')
@@ -1055,7 +1050,7 @@ function renderDetailPane() {
     const rowActions = make('div', '', 'arb-actions')
     const nextPending = findNextPendingArb(ref)
     if (nextPending) {
-      const nextPendBtn = make('button', '跳到下一张存疑', 'btn btn-sm')
+      const nextPendBtn = make('button', '下一张存疑', 'btn btn-sm')
       nextPendBtn.type = 'button'
       nextPendBtn.onclick = () => {
         userPinnedSelection = true
@@ -1068,7 +1063,7 @@ function renderDetailPane() {
 
     const form = make('div', '', 'arb-form')
     const grid = make('div', '', 'arb-form-grid')
-    const riskLabel = make('label', '如果判定有问题，请选择风险项')
+    const riskLabel = make('label', '风险项')
     const riskSelect = make('select', '')
     const riskCodes = Object.keys(risksMeta)
     for (const [code, info] of Object.entries(risksMeta)) {
@@ -1083,10 +1078,10 @@ function renderDetailPane() {
       (riskCodes[0] || '')
     riskLabel.append(riskSelect)
 
-    const noteLabel = make('label', '仲裁说明（可选）')
+    const noteLabel = make('label', '说明（可选）')
     const noteInput = Object.assign(make('input', ''), {
       type: 'text',
-      placeholder: '如：放大看矿工确实坐靠采煤机 / 只是光影反光',
+      placeholder: '选填判定依据',
       value: (arb && arb.note) || '',
     })
     noteLabel.append(noteInput)
@@ -1096,12 +1091,10 @@ function renderDetailPane() {
     renderRiskSpecBox(specBox, riskSelect.value)
     riskSelect.onchange = () => renderRiskSpecBox(specBox, riskSelect.value)
 
-    const helper = make('p', '对照上方双图二选一：判定「有问题」将由 Agent 2 自动派单；判定「没问题」则归档为无隐患，不派单。', 'arb-helper')
-
     const foot = make('div', '', 'arb-form-foot')
-    const issueBtn = make('button', '判定有问题 · Agent 2 自动派单', 'btn btn-primary btn-sm')
+    const issueBtn = make('button', '有问题 · 自动派单', 'btn btn-primary btn-sm')
     issueBtn.type = 'button'
-    const okBtn = make('button', '判定没问题（无隐患）', 'btn btn-sm')
+    const okBtn = make('button', '没问题（无隐患）', 'btn btn-sm')
     okBtn.type = 'button'
     const errMsg = make('span', '', 'arb-msg')
 
@@ -1124,14 +1117,14 @@ function renderDetailPane() {
     okBtn.onclick = () => submitDecision('')
 
     foot.append(issueBtn, okBtn, errMsg)
-    form.append(grid, specBox, helper, foot)
+    form.append(grid, specBox, foot)
     secArb.append(form)
     pane.append(secArb)
   }
 
   // 5. Expandable Dual-Agent JSON Viewer
   const details = make('details', '', 'json-box')
-  details.append(make('summary', '查看双 Agent 输出与仲裁 JSON'))
+  details.append(make('summary', '查看原始 JSON 数据'))
   const split = make('div', '', 'json-split')
 
   const p1 = make('div', '', 'json-pane')
@@ -1267,7 +1260,7 @@ async function start(demo) {
     files = await Promise.all([
       loadDemoImage('/samples/000000000002.jpg', 'CLEAR_000000000002.jpg', 'CLEAR', '正常样本 · 未检出风险'),
       loadDemoImage('/samples/000000000001.jpg', 'R03_000000000001.jpg', 'R03', '护帮板异常 #1 · 支护陈杰'),
-      loadDemoImage('/samples/000000000006.jpg', 'TA_FALLBACK_000000000006.jpg', 'TA_FALLBACK', '一线缺岗 · 应急赵刚'),
+      loadDemoImage('/samples/000000000006.jpg', 'FALLBACK_000000000006.jpg', 'FALLBACK', '一线缺岗 · 应急赵刚'),
       loadDemoImage('/samples/000000000003.jpg', 'R03_000000000003.jpg', 'R03', '护帮板异常 #2 · 应急孙涛'),
       loadDemoImage('/samples/000000000004.jpg', 'R03_000000000004.jpg', 'R03', '护帮板异常 #3 · 全员已派出升级'),
       loadDemoImage('/samples/000000000007.jpg', 'R08_000000000007.jpg', 'R08', '矿工摔倒（高风险）· 安管张伟'),
@@ -1286,7 +1279,7 @@ async function start(demo) {
   selectedRef = null
   batchBusyIds = new Set()
   currentRosterTotalOnDuty = (rosterSummaryMap[day] && rosterSummaryMap[day].on_duty) || 0
-  activeBatchPrefix = demo ? '模拟演示（不入库）' : '在线分析'
+  activeBatchPrefix = demo ? '模拟演示' : '在线分析'
   activeBatchTotal = files.length
   activeBatchFinishedLabel = '进行中'
 

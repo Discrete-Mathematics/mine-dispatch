@@ -985,8 +985,8 @@ def roster_preview():
 ARB_STATUS_LABELS = {
     "confirm": "人工已确认",
     "reject": "已驳回误报",
-    "override": "人工判定有问题 · Agent 2 已派单",
-    "override_clear": "人工判定没问题（无隐患）",
+    "override": "人工判定有问题 · 已自动派单",
+    "override_clear": "人工判定没问题",
 }
 
 
@@ -1188,13 +1188,13 @@ def scan():
     if demo:
         upper_name = (file.filename or "").upper()
         demo_uncertain = False
-        demo_summary = "离线模拟样例结果"
-        if "TA_FALLBACK" in upper_name and "R06" in codes:
+        demo_summary = "模拟演示结果"
+        if "FALLBACK" in upper_name and "R06" in codes:
             demo_risks = [
                 {
                     "code": "R06",
-                    "name": "矿工倚靠/违规坐靠设备（助教应急案例）",
-                    "evidence": "模拟命中：矿工违规坐靠在采煤机设备上，按一线人员职责派单",
+                    "name": RISKS["R06"]["name"],
+                    "evidence": "画面中矿工违规坐靠在采煤机设备上，按一线人员职责派单",
                     "confidence": "high",
                     "required_roles": ["一线人员"],
                     "bboxes": [[134, 288, 261, 815], [20, 690, 258, 998]],
@@ -1207,7 +1207,7 @@ def scan():
             demo_risks = [
                 {
                     "code": target_code,
-                    "evidence": "模拟存疑：画面局部逆光遮挡，疑似存在违规行为（AI 置信度低，请人工仲裁）",
+                    "evidence": "画面局部逆光遮挡，疑似存在违规行为，置信度较低",
                     "confidence": "low",
                     "bboxes": (
                         [[111, 319, 239, 992]]
@@ -1219,13 +1219,13 @@ def scan():
             demo_scene = RISKS[target_code]["category"]
             scoped = scope_codes_by_scene(demo_scene, codes)
             demo_uncertain = True
-            demo_summary = "画面逆光/遮挡严重，AI 置信度低，需人工对照双图仲裁"
+            demo_summary = "画面局部逆光遮挡，置信度较低，待人工判定"
         else:
             matched_codes = [c for c in codes if c in upper_name]
             demo_risks = [
                 {
                     "code": c,
-                    "evidence": f"模拟命中（来自文件名）：{RISKS[c]['positive']}",
+                    "evidence": RISKS[c]["positive"],
                     "confidence": "high",
                     "bboxes": [list(b) for b in DEMO_BBOXES.get(c, [])],
                 }
@@ -1238,7 +1238,7 @@ def scan():
             "scene_route": {
                 "primary_scene": demo_scene,
                 "scoped_codes": scoped,
-                "brief": "离线模拟样例场景路由",
+                "brief": "模拟场景路由",
             },
             "uncertain": demo_uncertain,
             "risks": demo_risks,

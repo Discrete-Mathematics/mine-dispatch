@@ -224,8 +224,8 @@
     ]
   },
   {
-    "code": "R06-TA",
-    "scenario": "助教场景-一线人员全休班转应急并通知生产部",
+    "code": "R06-ABSENT",
+    "scenario": "全员值班表-一线人员全休班转应急并通知生产部",
     "expected": "EMP011",
     "actual": "EMP011",
     "is_emergency_fallback": true,
@@ -234,8 +234,8 @@
     ]
   },
   {
-    "code": "R08-TA",
-    "scenario": "助教表结构-R08安全管理在岗但班组长缺岗并通知生产部",
+    "code": "R08-PARTIAL",
+    "scenario": "全员值班表-安全管理在岗且班组长缺岗通知生产部",
     "expected": "EMP001",
     "actual": "EMP001",
     "is_emergency_fallback": false,

@@ -40,7 +40,7 @@
               </div>
               <input id="files_input" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.bmp" hidden>
               <input id="folder" type="file" webkitdirectory multiple hidden>
-              <div class="field-hint" id="folder_info">支持单选、多选图片或批量选目录</div>
+              <div class="field-hint" id="folder_info">支持单选/多选图片或文件夹</div>
             </div>
 
             <div class="field">
@@ -49,14 +49,14 @@
                 <a id="sample" download="值班表.csv">下载模板</a>
               </div>
               <input id="sheet" type="file" accept=".csv">
-              <div class="field-hint" id="roster_info">上传后自动识别日期与缺岗部门</div>
+              <div class="field-hint" id="roster_info">上传后自动识别日期与缺岗</div>
             </div>
 
             <div class="field">
               <div class="field-head"><span>值班日期</span></div>
               <select id="day_select" style="display:none;margin-bottom:4px"></select>
               <input type="date" id="day">
-              <div class="field-hint">默认读取值班表中的生效日期</div>
+              <div class="field-hint">自动匹配值班表日期</div>
             </div>
           </div>
         </div>
@@ -81,7 +81,7 @@
             <button type="button" class="btn" id="demo">试跑模拟样例</button>
             <button type="button" class="btn btn-stop" id="stop" style="display:none">停止扫描</button>
             <button type="button" class="btn btn-sm" id="collapse_config" style="display:none">收起配置</button>
-            <label class="opt-check"><input id="force_refresh" type="checkbox">忽略本地缓存，重新调用识别</label>
+            <label class="opt-check"><input id="force_refresh" type="checkbox">忽略缓存重新识别</label>
           </div>
         </div>
       </div>
@@ -102,13 +102,13 @@
         <div class="filter-group" id="filter_tabs">
           <button type="button" class="filter-btn active" data-filter="all">全部（0）</button>
           <button type="button" class="filter-btn" data-filter="pending_arb">存疑待仲裁（0）</button>
-          <button type="button" class="filter-btn" data-filter="hit">仅看有隐患（0）</button>
-          <button type="button" class="filter-btn" data-filter="fallback">应急与满载告警（0）</button>
-          <button type="button" class="filter-btn" data-filter="clean">正常无隐患（0）</button>
+          <button type="button" class="filter-btn" data-filter="hit">有隐患（0）</button>
+          <button type="button" class="filter-btn" data-filter="fallback">应急/满载（0）</button>
+          <button type="button" class="filter-btn" data-filter="clean">正常（0）</button>
         </div>
         <select id="sort_mode" class="sort-select" aria-label="排序方式">
-          <option value="priority">按处置优先级排序（高危/满载置顶）</option>
-          <option value="order">按扫描先后顺序</option>
+          <option value="priority">按优先级排序</option>
+          <option value="order">按扫描顺序</option>
         </select>
       </div>
     </section>
